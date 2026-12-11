@@ -1,0 +1,19 @@
+v 3
+d xtdpdgmmwct: Balanced difference GMM with covariates' trends
+d Alpha 0.4.0. Working version, untested outside the development environment.
+d Requires Stata 18, xtdpdgmm, reghdfe, and its dependencies ftools and require.
+d Author: Giovanni Di Pietra
+d Feedback: di.pietra.giovanni@gmail.com
+d Distribution-Date: 20261211
+f xtdpdgmmwct.ado
+f xtdpdgmmwct_core.ado
+f xtdpdgmmwct_estat.ado
+f xtdpdgmmwct_post.ado
+f xtdpdgmmwct_p.ado
+f xtdpdgmmwct_mata.mata
+f xtdpdgmmwct_export_guard.mata
+f xtwct_linear_igmm.mata
+f xtwct_as_mata.mata
+f xtdpdgmmwct.sthlp
+f examples/xtdpdgmmwct_example.do
+e
