@@ -4,7 +4,7 @@ program define xtwct_overid, rclass
     if "`e(cmd)'"!="xtdpdgmmwct" error 301
     syntax [, noRECovered]
     quietly xtwct_postdata
-    capture mata: assert(xtwoi_version()=="1.0.0")
+    capture mata: assert(xtwoi_version()=="1.1.0")
     if _rc {
         quietly findfile xtwct_overid.mata
         quietly do "`r(fn)'"

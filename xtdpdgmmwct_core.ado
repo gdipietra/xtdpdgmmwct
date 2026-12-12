@@ -1007,7 +1007,7 @@ program define _xtwct_run, eclass
     ereturn local ivar "`id'"
     ereturn local tvar "`time'"
     ereturn local wct_ct_spec "`ctspec'"
-    ereturn local wct_version "0.6.1"
+    ereturn local wct_version "0.7.0"
     if "`explicit'"=="" & `linearig' & !`haslevel' & "`update'"=="matched" {
         tempname recovered matched
         mata: st_matrix("`recovered'",xtwli_gamma(xtwct_last,xtwli_last))

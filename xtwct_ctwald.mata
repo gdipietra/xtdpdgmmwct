@@ -2,7 +2,7 @@
    The matched route uses a fixed affine coordinate change and the same
    reduced tangent as estimation, including the nuisance rows of that tangent. */
 mata:
-string scalar xtwct_cw_version() return("1.1.0")
+string scalar xtwct_cw_version() return("1.2.0")
 
 real matrix xtwct_cw_rows(real scalar n, real scalar t, real scalar dates)
 {
@@ -22,14 +22,17 @@ void xtwct_cw_post(real colvector b, real matrix V, string scalar bn,
 }
 
 void xtwct_cw_explicit(real scalar p, real scalar d, real scalar h, real scalar level,
-                     string scalar bn, string scalar vn, string scalar stat)
+                     real colvector selected, string scalar bn, string scalar vn, string scalar stat)
 {
     real matrix R
-    real scalar j
-    R=J(h*(d-1),p+(h+level)*d,0)
+    real scalar j,s
+    real colvector ix
+    s=rows(selected)
+    R=J(h*s,p+(h+level)*d,0)
     for (j=1;j<=h;j++) {
-        R[(j-1)*(d-1)+1..j*(d-1),(j-1+level)*d+p+2..(j+level)*d+p]=I(d-1)
-        if (level) R[(j-1)*(d-1)+1..j*(d-1),p+2..p+d]=-I(d-1)
+        ix=(j-1)*s:+(1::s)
+        R[ix,(j-1+level)*d+p:+selected]=I(s)
+        if (level) R[ix,p:+selected]=-I(s)
     }
     xtwct_cw_post(R*st_matrix("e(b)")',R*st_matrix("e(V)")*R',bn,vn,stat)
 }
@@ -37,24 +40,24 @@ void xtwct_cw_explicit(real scalar p, real scalar d, real scalar h, real scalar 
 // Propagate the influence of both the dated projection and the structural
 // estimator into a single panel row before taking outer products.
 void xtwct_cw_projection(real matrix K, real matrix Pi, real colvector yp,
-                         real matrix Xp, real matrix phi,
+                         real matrix Xp, real matrix phi, real colvector selected,
                          string scalar bn, string scalar vn, string scalar stat)
 {
-    real scalar n,d,h,j
+    real scalar n,d,h,j,s
     real matrix KQi,px,ifc,change
-    real colvector b,hc,t0,t,du,ix,ctrows
+    real colvector b,hc,t0,t,du,ix
     n=rows(K); d=cols(K); h=rows(yp)/n-1; b=st_matrix("e(b)")'
     KQi=xtwli_spd(quadcross(K,K)/n,K',"CT projection Gram")'
-    KQi=KQi[,2..d]
+    s=rows(selected); KQi=KQi[,selected]
     if (rows(phi)!=n | cols(phi)!=rows(b)) xtwct_fail("structural influence dimensions")
     if (xtwli_gap(quadcross(phi,phi)/n^2,st_matrix("e(V)"))>1e-8)
         xtwct_fail("cached panel contributions disagree with posted covariance")
-    t0=xtwct_cw_rows(n,1,h+1); ctrows=2::d
-    hc=J(h*(d-1),1,.); ifc=J(n,h*(d-1),.)
+    t0=xtwct_cw_rows(n,1,h+1)
+    hc=J(h*s,1,.); ifc=J(n,h*s,.)
     for (j=1;j<=h;j++) {
         t=xtwct_cw_rows(n,j+1,h+1)
-        ix=((j-1)*(d-1)+1)::(j*(d-1))
-        change=Pi[j*d:+ctrows,]-Pi[ctrows,]
+        ix=(j-1)*s:+(1::s)
+        change=Pi[j*d:+selected,]-Pi[selected,]
         px=change[,2..cols(Pi)]
         hc[ix]=change[,1]-px*b
         du=yp[t]-yp[t0]-(Xp[t,]-Xp[t0,])*b
@@ -78,8 +81,8 @@ real colvector xtwct_cw_state(struct xtwli_data scalar a, struct xtwli_metric sc
 
 void xtwct_cw_matched(real matrix K, real colvector y, real matrix X,
                       real colvector yp, real matrix Xp, real matrix Zp, real matrix Pi,
-                      real scalar steps, string scalar corr, string scalar bn,
-                      string scalar vn, string scalar stat)
+                      real scalar steps, string scalar corr, real colvector selected,
+                      string scalar bn, string scalar vn, string scalar stat)
 {
     struct xtwct_result scalar cache
     struct xtwli_data scalar a
@@ -88,7 +91,7 @@ void xtwct_cw_matched(real matrix K, real colvector y, real matrix X,
     real colvector fd,b1,b,state1,state,idx,ctrows,contrast,sumlevel
     real matrix gp,gi,mw,md,cw,cd,pw,pd,pcw,pcd,empty,phi,phib
     real matrix L,px,change,ifcur,iflevel,ifc,V
-    real scalar n,p,d,h,t,radius,condition
+    real scalar n,p,d,h,t,radius,condition,s
     n=rows(K); p=cols(X); d=cols(K); h=rows(y)/n-1
     fd=selectindex(mod((1::rows(y)):-1,h+1):!=0)
     cache.N=n; cache.h=h; cache.p=p; cache.d=d; cache.m=cols(Zp); cache.K=K
@@ -140,11 +143,14 @@ void xtwct_cw_matched(real matrix K, real colvector y, real matrix X,
         xtwli_gap(quadcross(phib,phib)/n^2,st_matrix("e(V)"))>1e-8)
         xtwct_fail("matched nuisance recovery disagrees with stored structural fit")
 
+    // Select the reported rows only after accounting for the complete
+    // nuisance tangent. Whitening can mix tested and untested columns.
     L=xtwli_whitener(quadcross(K,K)/n,"dated baseline")
-    sumlevel=J(d,1,0); iflevel=J(n,d,0)
-    contrast=J(h*(d-1),1,.); ifc=J(n,h*(d-1),.)
+    s=rows(selected); L=L[selected,]
+    sumlevel=J(s,1,0); iflevel=J(n,s,0)
+    contrast=J(h*s,1,.); ifc=J(n,h*s,.)
     for (t=1;t<=h;t++) {
-        ctrows=(t-1)*d:+(1::d)
+        ctrows=(t-1)*d:+selected
         change=Pi[ctrows:+d,]-Pi[ctrows,]
         idx=(p+(t-1)*d+1)::(p+t*d)
         px=change[,2..cols(Pi)]
@@ -153,8 +159,8 @@ void xtwct_cw_matched(real matrix K, real colvector y, real matrix X,
         // of the CT projections is already in the system's nuisance rows.
         ifcur=-phib*px'-phi[,idx]*L'
         iflevel=iflevel+ifcur
-        idx=((t-1)*(d-1)+1)::(t*(d-1))
-        contrast[idx]=sumlevel[2..d]; ifc[,idx]=iflevel[,2..d]
+        idx=(t-1)*s:+(1::s)
+        contrast[idx]=sumlevel; ifc[,idx]=iflevel
     }
     V=quadcross(ifc,ifc)/n^2
     xtwct_cw_post(contrast,V,bn,vn,stat)

@@ -1,4 +1,4 @@
-* Synthetic balanced panel for xtdpdgmmwct 0.6.1.
+* Synthetic balanced panel for xtdpdgmmwct 0.7.0.
 * This example replaces the data in memory. Save your work before running it.
 * Run with the argument setup to generate only the panel used in the help.
 version 18.0
@@ -87,5 +87,24 @@ estat ctdistance
 assert r(df)==12 & r(full_fits)==0 & inrange(r(p),0,1)
 estat overid
 assert r(df_J)==6 & r(chi2_J)<. & r(chi2_J_u)<.
+
+* 9. Let the other baseline loadings vary freely while testing one block.
+estat ctwald, terms(i.region)
+assert r(df)==8 & r(full_fits)==0 & inrange(r(p),0,1)
+estat ctdistance, terms(c.baseline)
+assert r(df)==4 & r(full_fits)==0 & inrange(r(p),0,1)
+estat ctloadings
+assert rowsof(r(loadings))==5 & colsof(r(loadings))==4
+assert "`r(method)'"=="joint_recovered" & r(full_fits)==0
+estat ctloadings, differences
+assert rowsof(r(loadings))==4 & r(differences)==1
+estat ctloadings, projection
+assert "`r(method)'"=="dated_projection" & r(full_fits)==0
+predict double y_wct, wct
+predict double ct_component, ct
+assert y_wct<.
+assert missing(ct_component) if t<1
+assert ct_component<. if t>=1
+assert abs(ct_component)<1e-8 if t==1
 
 display as result "XTDPDGMMWCT_EXAMPLE_COMPLETE"

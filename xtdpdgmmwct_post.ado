@@ -2,14 +2,14 @@
 program define xtdpdgmmwct_post, rclass
     version 18.0
     gettoken subcommand rest : 0, parse(" ,")
-    if inlist("`subcommand'","ctwald","ctdistance","overid","ctmap") {
+    if inlist("`subcommand'","ctwald","ctdistance","overid","ctmap","ctloadings") {
         if "`e(cmd)'"!="xtdpdgmmwct" error 301
         xtwct_`subcommand' `rest'
         return add
         exit
     }
     if !inlist("`subcommand'","haus","hausm","hausma","hausman") {
-        display as error "Available: estat ctwald, estat ctdistance, estat overid, estat ctmap and estat hausman."
+        display as error "Available: estat ctwald, estat ctdistance, estat overid, estat ctmap, estat ctloadings and estat hausman."
         exit 198
     }
     _xtwct_hausman `rest'

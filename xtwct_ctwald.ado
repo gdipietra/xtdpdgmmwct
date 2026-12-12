@@ -2,21 +2,31 @@
 program define xtwct_ctwald, rclass
     version 18.0
     if "`e(cmd)'"!="xtdpdgmmwct" error 301
-    syntax [, PROJection]
+    syntax [, PROJection *]
+    // Once the route options are removed, a supplied terms() must be nonempty.
+    if strtrim(`"`options'"')!="" {
+        local 0 `", `options'"'
+        syntax , TERMS(string asis)
+        if strtrim(`"`terms'"')=="" error 198
+    }
     local d=e(wct_d)
     if `d'<=1 {
         display as error "A time-only dictionary has no nonconstant CT loadings to test."
         exit 498
     }
     local h=e(wct_h)
+    quietly xtwct_terms, terms(`terms')
+    local indices "`r(indices)'"
+    local selected "`r(terms)'"
+    local nterms : word count `indices'
     local corr "`e(wct_correction)'"
     local maxrank=e(N_g)-inlist("`corr'","robust","dc")
-    if `h'*(`d'-1)>`maxrank' {
+    if `h'*`nterms'>`maxrank' {
         display as error "CT restrictions exceed the available panel contribution rank (`maxrank')."
         exit 498
     }
-    local terms "`e(wct_structural)'"
-    local p : word count `terms'
+    local structural "`e(wct_structural)'"
+    local p : word count `structural'
     local ct "`e(wct_ct_spec)'"
     if "`ct'"=="" {
         local ct=cond(strpos("`e(wct_route)'","explicit")>0,"explicit_difference","wct")
@@ -29,7 +39,7 @@ program define xtwct_ctwald, rclass
         quietly findfile xtwct_linear_igmm.mata
         quietly do "`r(fn)'"
     }
-    capture mata: assert(xtwct_cw_version()=="1.1.0")
+    capture mata: assert(xtwct_cw_version()=="1.2.0")
     if _rc {
         quietly findfile xtwct_ctwald.mata
         quietly do "`r(fn)'"
@@ -42,7 +52,8 @@ program define xtwct_ctwald, rclass
         }
         local level=("`ct'"=="explicit_level")
         local method "joint_explicit"
-        mata: xtwct_cw_explicit(`p',`d',`h',`level',"`contrast'","`V'","`H'")
+        mata: xtwct_cw_explicit(`p',`d',`h',`level',strtoreal(tokens(st_local("indices")))' :+ 1, ///
+                                "`contrast'","`V'","`H'")
     }
     else {
         local matched=(inlist("`family'","","AB") & "`e(wct_update)'"!="projected")
@@ -56,7 +67,8 @@ program define xtwct_ctwald, rclass
         if `joint' {
             local method "joint_recovered"
             mata: xtwct_cw_matched(xtwct_pd.K,xtwct_pd.y,xtwct_pd.X,xtwct_pd.yp,xtwct_pd.Xp,xtwct_pd.Zp,xtwct_pd.Pi, ///
-                                   st_numscalar("e(wct_steps)"),"`corr'","`contrast'","`V'","`H'")
+                                   st_numscalar("e(wct_steps)"),"`corr'",strtoreal(tokens(st_local("indices")))' :+ 1, ///
+                                   "`contrast'","`V'","`H'")
         }
         else {
             local method "dated_projection"
@@ -65,19 +77,19 @@ program define xtwct_ctwald, rclass
             if `matched' & "`projection'"=="" local method "joint_recovered"
             quietly xtwct_postphi
             mata: xtwct_cw_projection(xtwct_pd.K,xtwct_pd.Pi,xtwct_pd.yp,xtwct_pd.Xp,xtwct_pd.phi, ///
-                                      "`contrast'","`V'","`H'")
+                                      strtoreal(tokens(st_local("indices")))' :+ 1,"`contrast'","`V'","`H'")
         }
     }
     local names
     forvalues j=1/`h' {
-        forvalues k=1/`=`d'-1' {
+        foreach k of local indices {
             local names "`names' t`j'_c`k'"
         }
     }
     matrix colnames `contrast'=`names'
     matrix colnames `V'=`names'
     matrix rownames `V'=`names'
-    local df=`h'*(`d'-1)
+    local df=`h'*`nterms'
     return scalar chi2=`H'
     return scalar df=`df'
     return scalar p=chi2tail(`df',`H')
@@ -87,10 +99,13 @@ program define xtwct_ctwald, rclass
     return local method "`method'"
     return local correction "`corr'"
     return local dictionary "`dictionary'"
-    return local null "Nonconstant baseline loadings are constant across modeled level dates"
+    return local indices "`indices'"
+    return local terms "`selected'"
+    return local null "Selected baseline loadings are equal across modeled level dates"
     return matrix h=`contrast'
     return matrix V_h=`V'
     display as text "Wald test of constant CT loadings (`method', `corr')"
+    display as text "Tested terms: " as result "`selected'"
     display as text "chi2(`df') = " as result %12.6f `H' ///
         as text "   p = " as result %9.6f chi2tail(`df',`H')
 end

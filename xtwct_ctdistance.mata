@@ -7,10 +7,10 @@ mata:
 struct xtwct_dist_data {
     real scalar n, T, p, d, m, a, saturated, pooled
     real matrix design, F, G, curvature, weightroot
-    real colvector y, g0
+    real colvector y, g0, tested
 }
 
-real scalar xtwct_dist_version() return(2)
+real scalar xtwct_dist_version() return(3)
 
 void xtwct_dist_error(string scalar message)
 {
@@ -62,6 +62,7 @@ struct xtwct_dist_data scalar xtwct_dist_build(struct xtwct_postdesign scalar pd
     real colvector ix,ix0,di,dy,yt
     n=pd.n; h=pd.h; T=h+1; p=pd.p; d=pd.d; fd=cols(pd.Z)
     a.n=n; a.T=T; a.p=p; a.d=d; a.a=nas; a.saturated=saturated; a.pooled=pooled
+    a.tested=2::d
     first=2-saturated; k=(T-first+1)*d
     if(fd+cols(pd.L)+k+nas>n) xtwct_dist_error("more full moment coordinates than panels")
     CT=J(n*T,k,0); D=(J(h,1,0),I(h))-(I(h),J(h,1,0)); ix0=(0::(n-1))*T
@@ -130,13 +131,14 @@ void xtwct_dist_eval(struct xtwct_dist_data scalar a,real colvector b,
 }
 
 // The raw level coefficient path allowed by a model is b=U*z+V*v.
-// Under the null a saturated model retains a common nonconstant loading
-// and free intercepts. Under the normalized convention that common loading
-// is already in the individual effect and only dated intercepts remain.
+// Intercepts and untested loadings remain unrestricted at every date.
+// A tested column has one common loading in saturated levels and zero
+// coefficients under the first-date normalization.
 void xtwct_dist_basis(struct xtwct_dist_data scalar a,real scalar restricted,
     real matrix U,real matrix V)
 {
-    real scalar p,d,dates,t,j,k,early,last
+    real scalar p,d,dates,t,k,early
+    real colvector free, selected, dated
     real matrix eye, common
     p=a.p; d=a.d; dates=a.T-1+a.saturated; k=p+dates*d
     eye=I(k); U=eye[,1..p]
@@ -147,13 +149,20 @@ void xtwct_dist_basis(struct xtwct_dist_data scalar a,real scalar restricted,
         else V=eye[,p+1..k]
         return
     }
-    last=k-d+1; early=dates-(a.a>0)
-    V=eye[,p+1:+(0::early-1)*d]
-    if(a.a) U=(U,eye[,last])
+    selected=a.tested
+    free=J(d,1,1)
+    free[selected]=J(rows(selected),1,0)
+    free=selectindex(free)
+    early=dates-(a.a>0)
+    dated=(J(early,1,1)#free):+((0::(early-1))#J(rows(free),1,d))
+    V=eye[,p:+dated]
+    // Each free terminal coefficient enters both the AS residual and the
+    // profiled Jacobian. A common level loading also enters that residual.
+    if(a.a) U=(U,eye[,k-d:+free])
     if(a.saturated) {
-        common=J(k,d-1,0)
+        common=J(k,rows(selected),0)
         for(t=1;t<=dates;t++)
-            for(j=2;j<=d;j++) common[p+(t-1)*d+j,j-1]=1
+            common[p+(t-1)*d:+selected,]=I(rows(selected))
         if(a.a) U=(U,common)
         else V=(V,common)
     }
@@ -337,7 +346,8 @@ real colvector xtwct_dist_matched(struct xtwct_dist_data scalar a,real colvector
     return(eta)
 }
 
-void xtwct_dist_run(string scalar summary,string scalar un,string scalar re)
+void xtwct_dist_run(string scalar summary,string scalar un,string scalar re,
+    | real colvector indices)
 {
     external struct xtwct_postdesign scalar xtwct_pd
     struct xtwct_dist_data scalar a
@@ -356,6 +366,7 @@ void xtwct_dist_run(string scalar summary,string scalar un,string scalar re)
     ctrequest=st_local("ct_request")
     if(ctrequest!="") saturated=(ctrequest=="level")
     a=xtwct_dist_build(xtwct_pd,saturated,nas,pooled)
+    if(args()==4) a.tested=indices:+1
     b=st_matrix("e(b)")'
     if(steps==0) {
         if(rows(b)==cols(a.design)) {
@@ -413,7 +424,7 @@ void xtwct_dist_run(string scalar summary,string scalar un,string scalar re)
             bu=cu; JU=JU2
         }
     }
-    delta=JR-JU; df=(a.T-1)*(a.d-1)
+    delta=JR-JU; df=(a.T-1)*rows(a.tested)
     if(delta < -1e-8*(1+abs(JU)+abs(JR))) xtwct_dist_error("restricted criterion below unrestricted")
     st_matrix(summary,(max((0,delta)),df,JU,JR,a.m+a.a,nu,nr,reused,reusedload))
     st_matrix(un,bu'); st_matrix(re,br')

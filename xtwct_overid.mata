@@ -2,7 +2,7 @@
    statistic is the reported minimized objective. Outgoing scores are evaluated
    at exactly those coefficients, including the route's recovered CT loadings. */
 mata:
-string scalar xtwoi_version() return("1.0.0")
+string scalar xtwoi_version() return("1.1.0")
 
 // Convert stacked levels to panel-by-date residuals. Gamma stacks the dated
 // coefficient vectors. Normalized differences omit the first level loading.
@@ -137,13 +137,16 @@ real matrix xtwoi_jac(struct xtwct_postdesign scalar a,real scalar projected,
 // covariance cross block times the structural dual is the target mean
 // nuisance score. The difference from its projected mean sets the dated
 // residual adjustment. All solves use the d-dimensional dictionary only.
+// The optional shift is the K coefficient added to each projected residual.
 real matrix xtwoi_match2(struct xtwct_postdesign scalar a,real colvector b,
-    real colvector b1,real matrix W,real scalar steps,real scalar level)
+    real colvector b1,real matrix W,real scalar steps,real scalar level,
+    | real matrix shift)
 {
     real matrix u,up,du,dp,G1,SZ,coef
     real colvector zi,dual
     real scalar t
     u=xtwoi_u(a,b,1,J(0,1,.),0)
+    if(args()==7) shift=J(a.d,a.h+1,0)
     if(steps==1) return(u)
     up=xtwoi_u(a,b1,1,J(0,1,.),0)
     dp=up[,2..(a.h+1)]-up[,1..a.h]
@@ -152,14 +155,16 @@ real matrix xtwoi_match2(struct xtwct_postdesign scalar a,real colvector b,
     dual=W*mean(xtwoi_units(a,u,1,"",0))'
     zi=G1*dual
     if(level) {
-        for(t=1;t<=a.h+1;t++) u[,t]=u[,t]+a.K*qrsolve(a.K,up[,t]:*zi-u[,t])
+        coef=qrsolve(a.K,up:*zi-u)
+        u=u+a.K*coef
+        if(args()==7) shift=coef
         return(u)
     }
+    coef=qrsolve(a.K,dp:*zi-du)
+    du=du+a.K*coef
     for(t=1;t<=a.h;t++) {
-        // alpha_t solves K'K alpha = K'(dp_t*zi - du_t).
-        coef=qrsolve(a.K,dp[,t]:*zi-du[,t])
-        du[,t]=du[,t]+a.K*coef
         u[,t+1]=u[,t]+du[,t]
+        if(args()==7) shift[,t+1]=shift[,t]+coef[,t]
     }
     return(u)
 }

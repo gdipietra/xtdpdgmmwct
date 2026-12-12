@@ -1,9 +1,9 @@
 {smcl}
-{* *! public alpha 0.6.1 12dec2026}{...}
+{* *! public alpha 0.7.0 12dec2026}{...}
 {title:xtdpdgmmwct -- Balanced dynamic panel GMM with covariates' trends}
 
 {pstd}{bf:Alpha — working version, untested outside the development environment.}
-Version 0.6.1 for Stata 18. Send feedback to {browse "mailto:di.pietra.giovanni@gmail.com":di.pietra.giovanni@gmail.com}.{p_end}
+Version 0.7.0 for Stata 18. Send feedback to {browse "mailto:di.pietra.giovanni@gmail.com":di.pietra.giovanni@gmail.com}.{p_end}
 
 {title:Quick example}
 {pstd}After installation, run these lines from the extracted ZIP folder. The
@@ -39,7 +39,7 @@ from {browse "https://www.kripfganz.de/stata/":Sebastian Kripfganz's Stata page}
 [{cmd:onestep}|{cmd:twostep}|{cmd:igmm}] [{cmd:wctupdate(matched}|{cmd:projected)}]
 [{cmd:model(level}|{cmd:difference)}] [{cmd:collapse}] [{cmd:curtail(}{it:#}{cmd:)}]
 [{cmd:nl(noserial, weight(0)} [{cmd:collapse}|{cmd:nocollapse}]{cmd:)}]
-[{cmd:vce(robust}[{cmd:, wc}|{cmd:dc}|{cmd:nocorrection}]{cmd:)}]
+[{cmd:vce(robust}[{cmd:, wc}|{cmd:dc}|{cmd:nocorrection}]{cmd:)}]{p_end}
 
 {pstd}{cmd:cte()} abbreviates {cmd:cteffects()}. {cmd:teffects} (or {cmd:te})
 replaces it for time-only WCT. Free time intercepts are included in every
@@ -204,7 +204,7 @@ and inference, with {cmd:e(wct_W0)} restricted to the preliminary linear block.{
 
 {title:Testing dated covariate loadings and instrument restrictions}
 
-{phang}{cmd:estat ctwald} [{cmd:, projection}]{p_end}
+{phang}{cmd:estat ctwald} [{cmd:, terms(}{it:selectors}{cmd:)} {cmd:projection}]{p_end}
 {pstd}Tests equality over dates of each nonconstant baseline loading. A free
 intercept is allowed at each date. The default uses the posted joint coefficient
 covariance after explicit CT. For matched linear AB it recovers the joint dated
@@ -214,7 +214,7 @@ influence of the projections with that of the reported structural coefficients.
 {cmd:, projection} requests that construction on a WCT fit. Returns
 {cmd:r(chi2)}, {cmd:r(df)}, {cmd:r(p)}, {cmd:r(h)}, {cmd:r(V_h)} and {cmd:r(method)}.{p_end}
 
-{phang}{cmd:estat ctdistance} [{cmd:, level}|{cmd:difference}]{p_end}
+{phang}{cmd:estat ctdistance} [{cmd:, terms(}{it:selectors}{cmd:)} {cmd:level}|{cmd:difference}]{p_end}
 {pstd}Tests the same loading restrictions by minimizing the unrestricted and
 restricted criteria on one augmented moment vector with one efficient weight.
 Returns {cmd:r(J_U)}, {cmd:r(J_R)}, their difference {cmd:r(chi2)}, {cmd:r(df)}
@@ -234,6 +234,22 @@ satisfies the common-weight first-order conditions and can be reused.
 {cmd:r(reused_loadings_U)} records whether the full dated loading path also
 passed that check. With AS, the implementation evaluates several starting
 points and selects the lowest regular criterion it finds.{p_end}
+
+{pstd}Both tests use all nonconstant terms by default. With {cmd:terms()},
+only the selected loadings are restricted. Others can vary over dates.
+For h differences and s selected columns, the test has h times s restrictions.
+The distance uses the same full score covariance as the omnibus test.
+{cmd:r(terms)} lists the tested columns and {cmd:r(indices)} gives their
+positions in the fitted dictionary after the intercept.{p_end}
+
+{pstd}For a model with {cmd:cte(i.region##c.education)}, the following tests
+use the factor coding recorded at estimation.{p_end}
+{phang2}{cmd:estat ctwald, terms(i.region)} tests the region differences at education zero.{p_end}
+{phang2}{cmd:estat ctdistance, terms(c.education)} tests the reference region's slope.{p_end}
+{phang2}{cmd:estat ctwald, terms(i.region#c.education)} tests the differences in slopes relative to that region.{p_end}
+{phang2}{cmd:estat ctdistance, terms(c.education i.region#c.education)} tests all regional slopes jointly.{p_end}
+{pstd}An individual nonreference category, such as {cmd:terms(3.region)},
+selects one fitted column. Use {cmd:estat ctmap} to check the coding.{p_end}
 
 {phang}{cmd:estat overid} [{cmd:, norecovered}]{p_end}
 {pstd}Reports the criterion at the estimation weight and its value after
@@ -335,6 +351,37 @@ the number of panels fits in a Stata matrix. Matched linear IGMM also stores
 {cmd:e(wct_matched_state)} and {cmd:e(wct_gamma_recovered)}. These support
 postestimation after {cmd:estimates save} and {cmd:estimates use}.{p_end}
 
+{title:Recovering loadings and predicting CT components}
+
+{phang}{cmd:estat ctloadings} [{cmd:, differences projection}]{p_end}
+{pstd}Reports one row per modeled level date, with the intercept followed by
+the expanded terms. {cmd:differences} reports adjacent changes labeled by
+the later date. Returns {cmd:r(loadings)}, {cmd:r(dates)}, {cmd:r(dictionary)},
+{cmd:r(method)} and {cmd:r(normalization)}. For explicit fits the path uses
+the estimated CT coefficients and their original normalization. Matched
+linear AB WCT recovers the joint difference-CT path, with the first modeled
+loading set to zero. Ordinary projected fits use the projected outcome
+loading minus the fitted structural slopes times the regressor loadings.
+This projection path includes the common component. On any WCT fit,
+{cmd:projection} selects that path explicitly.{p_end}
+
+{pstd}Stata may display a factor column with the {cmd:bn.} marker.
+Long interactions use {cmd:ct_term_}{it:j} when the matrix name would
+exceed 32 characters. The {it:j}th term of {cmd:r(dictionary)} gives the
+original label, counting from one after the intercept.{p_end}
+
+{phang}{cmd:predict} {it:type newvar} {ifin}{cmd:, wct}{p_end}
+{pstd}Returns the outcome residualized on the dated baseline dictionary.
+This default prediction covers the original support, including initial
+observations needed to construct lags.{p_end}
+
+{phang}{cmd:predict} {it:type newvar} {ifin}{cmd:, ct} [{cmd:projection}]{p_end}
+{pstd}Returns the inner product of the baseline row and the loading path
+from {cmd:estat ctloadings}, including the dated intercept, on modeled
+level dates. Both predictions use the original saved panel sample.
+Observations outside the relevant support or the specified subset receive
+missing values. Existing variables are preserved.{p_end}
+
 {title:Examples}
 {pstd}After the example's {cmd:setup} step, use a common instrument list:{p_end}
 
@@ -354,6 +401,16 @@ postestimation after {cmd:estimates save} and {cmd:estimates use}.{p_end}
 
 {pstd}AB with terminal AS moments:{p_end}
 {phang2}{cmd:xtdpdgmmwct y L.y x, `iv' cte(baseline) nl(noserial, weight(0)) twostep vce(robust, dc)}{p_end}
+
+{pstd}Mixed baseline characteristics, partial tests and recovery:{p_end}
+{phang2}{cmd:generate byte region = 1 + mod(id-1, 3)}{p_end}
+{phang2}{cmd:xtdpdgmmwct y L.y x, `iv' cte(i.region c.baseline) twostep vce(robust, dc)}{p_end}
+{phang2}{cmd:estat ctmap}{p_end}
+{phang2}{cmd:estat ctwald, terms(i.region)}{p_end}
+{phang2}{cmd:estat ctdistance, terms(c.baseline)}{p_end}
+{phang2}{cmd:estat ctloadings, differences}{p_end}
+{phang2}{cmd:predict double y_wct, wct}{p_end}
+{phang2}{cmd:predict double ct_component, ct}{p_end}
 
 {title:References}
 {pstd}Arellano, M., and S. Bond (1991). Some tests of specification for panel
@@ -384,4 +441,4 @@ dynamic panel data models. {browse "https://www.stata.com/meeting/uk19/slides/uk
 An efficient and feasible estimator. {browse "https://www.scorreia.com/software/reghdfe/cite.html":reghdfe citation and working paper}.{p_end}
 
 {pstd}Weesie, J. (1999). Seemingly unrelated estimation and the cluster-adjusted sandwich estimator.
-{it:Stata Technical Bulletin} 52, 34–47. {browse "https://www.stata.com/products/stb/journals/stb52.pdf":Bulletin}.
+{it:Stata Technical Bulletin} 52, 34–47. {browse "https://www.stata.com/products/stb/journals/stb52.pdf":Bulletin}.{p_end}

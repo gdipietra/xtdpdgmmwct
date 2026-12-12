@@ -1,7 +1,13 @@
 *! Common-efficient-weight restriction test for dated covariate loadings
 program define xtwct_ctdistance, rclass
     version 18
-    syntax [, LEVEL DIFFerence]
+    syntax [, LEVEL DIFFerence *]
+    // Once the route options are removed, a supplied terms() must be nonempty.
+    if strtrim(`"`options'"')!="" {
+        local 0 `", `options'"'
+        syntax , TERMS(string asis)
+        if strtrim(`"`terms'"')=="" error 198
+    }
     if "`e(cmd)'"!="xtdpdgmmwct" error 301
     if e(wct_d)<=1 {
         display as error "The time-only specification has no nonconstant CT loading to test."
@@ -22,14 +28,17 @@ program define xtwct_ctdistance, rclass
             exit 198
         }
     }
+    quietly xtwct_terms, terms(`terms')
+    local indices "`r(indices)'"
+    local selected "`r(terms)'"
     quietly xtwct_postdata
-    capture mata: assert(xtwct_dist_version()==2)
+    capture mata: assert(xtwct_dist_version()==3)
     if _rc {
         quietly findfile xtwct_ctdistance.mata
         quietly do "`r(fn)'"
     }
     tempname summary unrestricted restricted
-    mata: xtwct_dist_run("`summary'", "`unrestricted'", "`restricted'")
+    mata: xtwct_dist_run("`summary'", "`unrestricted'", "`restricted'", strtoreal(tokens(st_local("indices")))')
     local names "`e(wct_structural)'"
     local first=cond("`ct_system'"=="explicit level CT",1,2)
     local T=e(wct_h)+1
@@ -57,11 +66,14 @@ program define xtwct_ctdistance, rclass
     return scalar full_fits = 0
     return local weight_source "`weight_source'"
     return local ct_system "`ct_system'"
-    return local null "Equality over dates of nonconstant baseline loadings"
+    return local indices "`indices'"
+    return local terms "`selected'"
+    return local null "Equality over dates of selected baseline loadings"
     return matrix b_U = `unrestricted'
     return matrix b_R = `restricted'
     display as text "CT distance, common efficient weight (`ct_system')"
-    display as text "H0: nonconstant baseline loadings are equal across dates"
+    display as text "H0: selected baseline loadings are equal across dates"
+    display as text "Tested terms: " as result "`selected'"
     display as text "J unrestricted = " as result %11.6f `summary'[1,3] as text "   J restricted = " as result %11.6f `summary'[1,4]
     display as text "chi2(" `summary'[1,2] ") = " as result %11.6f `summary'[1,1] as text "   p = " as result %9.6f chi2tail(`summary'[1,2],`summary'[1,1])
 end

@@ -1,4 +1,4 @@
-# xtdpdgmmwct 0.6.1
+# xtdpdgmmwct 0.7.0
 
 > **Alpha — working version, untested outside the development environment.**
 
@@ -65,6 +65,21 @@ estat overid
 Use `cte(i.region##c.baseline)` to allow a separate slope in each region. `estat ctmap` links each date and factor term to the saved projection rows and any explicit coefficient names. It reports the rank and condition number of the baseline matrix. The command identifies constant or dependent terms if the requested coefficients cannot be estimated separately.
 
 The Wald and common-weight distance tests assess whether the nonconstant loadings are equal across dates. Both allow a different intercept at each date. `estat overid` reports Hansen statistics with the estimation weight and with a weight rebuilt at the reported coefficients. A joint loading test requires sufficient rank even when the structural estimate exists. The chi-square approximations assume fixed dimensions, valid moments and regular identification.
+
+To test only the regional differences or only the common slope, use `terms()`. Other loadings remain unrestricted. The example below gives eight restrictions on regional differences and four on the common slope.
+
+```stata
+estat ctwald, terms(i.region)
+estat ctdistance, terms(c.baseline)
+estat ctloadings
+estat ctloadings, differences
+predict double y_wct, wct
+predict double ct_component, ct
+```
+
+In this matched linear AB example, `estat ctloadings` recovers the dated coefficients with the first modeled loading set to zero. The `differences` option reports changes between consecutive dates. Explicit level fits leave every loading free. For projected updates and WCT fits with BB or AS moments, the command reports dated projections. Use `r(method)` to identify the calculation.
+
+`predict, wct` residualizes the outcome on all projection dates, including the initial observation. `predict, ct` evaluates the dated baseline component, including the intercept, on the modeled level dates. In a WCT fit, request `estat ctloadings, projection` or `predict double ct_projected, ct projection` for the dated projection including its common component.
 
 ## Choose how to handle covariates' trends
 
