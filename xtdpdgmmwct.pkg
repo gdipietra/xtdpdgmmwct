@@ -1,10 +1,10 @@
 v 3
-d xtdpdgmmwct: Balanced difference GMM with covariates' trends
-d Alpha 0.4.0. Working version, untested outside the development environment.
+d xtdpdgmmwct: Balanced dynamic panel GMM with covariates' trends
+d Alpha 0.5.1. Working version, untested outside the development environment.
 d Requires Stata 18, xtdpdgmm, reghdfe, and its dependencies ftools and require.
 d Author: Giovanni Di Pietra
 d Feedback: di.pietra.giovanni@gmail.com
-d Distribution-Date: 20261211
+d Distribution-Date: 20261212
 f xtdpdgmmwct.ado
 f xtdpdgmmwct_core.ado
 f xtdpdgmmwct_estat.ado

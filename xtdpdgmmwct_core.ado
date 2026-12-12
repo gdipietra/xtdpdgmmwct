@@ -1,4 +1,4 @@
-*! Shared xtdpdgmmwct estimation, 03dec2026
+*! Shared xtdpdgmmwct estimation, 12dec2026
 program define xtdpdgmmwct_core, eclass
     version 18.0
     gettoken internal remaining : 0
@@ -38,7 +38,7 @@ program define xtdpdgmmwct_core, eclass
         _estimates unhold `previous'
         exit `rc'
     }
-    if "`e(wct_moment_family)'"=="AB_AS" mata: xtwas_mark_sample("`posted_sample'")
+    if inlist("`e(wct_moment_family)'","AB_AS","AB_BB","AB_BB_AS","AB_LEVEL","AB_LEVEL_AS") mata: xtwas_mark_sample("`posted_sample'")
     else mata: xtwct_mark_sample("`posted_sample'")
     ereturn repost, esample(`posted_sample')
     ereturn local cmdline `"xtdpdgmmwct `call'"'
@@ -51,25 +51,39 @@ program define xtdpdgmmwct_core, eclass
 end
 
 program define _xtwct_display
-    if "`e(wct_moment_family)'"=="AB_AS" display as text "Balanced difference GMM with terminal AS products -- `e(wct_route)'"
+    if e(wct_m_level)>0 & e(wct_m_level)<. {
+        display as text "Balanced system GMM -- `e(wct_route)'"
+        display as text "Structural FD instruments: " as result e(wct_m_ab) ///
+            as text "   Structural level instruments: " as result e(wct_m_level) ///
+            as text "   Terminal AS products: " as result e(wct_m_nl)
+    }
+    else if "`e(wct_moment_family)'"=="AB_AS" display as text "Balanced difference GMM with terminal AS products -- `e(wct_route)'"
     else display as text "Balanced linear difference GMM -- `e(wct_route)'" 
     display as text "Panel units: " as result e(N_g) as text "   FD dates: " as result e(wct_h) ///
         as text "   Baseline dimension: " as result e(wct_d)
-    if "`e(wct_moment_family)'"=="AB_AS" | "`e(wct_algorithm)'"=="igmm" {
+    if "`e(wct_moment_family)'"=="AB_AS" | "`e(wct_algorithm)'"=="igmm" | ///
+        (e(wct_m_level)>0 & e(wct_m_level)<.) {
         display as text "`e(wct_algorithm)' (`e(wct_realized_stages)' stages), `e(wct_inference_scope)'"
+        if "`e(wct_ct_instrument_equation)'"!="" ///
+            display as text "Dated CT instruments: `e(wct_ct_instrument_equation)' equations"
     }
     else display as text "Covariance: `e(wct_correction)'; `e(wct_steps)'-step; unit-panel normalization" 
     ereturn display
 end
 
 program define _xtwct_ctparse, rclass
-    syntax [varlist(fv default=none)] [, EXPLICIT]
+    syntax [varlist(fv default=none)] [, EXPLICIT LEVEL DIFFerence]
+    if "`level'`difference'"!="" & ("`explicit'"=="" | "`level'"!="" & "`difference'"!="") {
+        display as error "Choose explicit level or explicit difference inside cteffects()."
+        exit 198
+    }
     return local variables "`varlist'"
     return local explicit "`explicit'"
+    return local equation "`level'`difference'"
 end
 
 program define _xtwct_term, rclass
-    args term
+    args term role
     _ms_parse_parts `term'
     if "`r(type)'"!="variable" {
         display as error "Structural and instrument terms must be numeric variables or ordinary lags."
@@ -77,6 +91,12 @@ program define _xtwct_term, rclass
     }
     local base "`r(name)'"
     local op "`r(ts_op)'"
+    local diff=0
+    if "`role'"=="instrument" & strpos("`op'","D") {
+        if !regexm("`op'","^(L[0-9]*)?D$|^D(L[0-9]*)?$") error 198
+        local op=subinstr("`op'","D","",1)
+        local diff=1
+    }
     local lag=0
     if "`op'"!="" {
         if !regexm("`op'","^L[0-9]*$") {
@@ -89,11 +109,12 @@ program define _xtwct_term, rclass
     confirm numeric variable `base'
     return local base "`base'"
     return scalar lag=`lag'
+    return scalar difference=`diff'
 end
 
 program define _xtwct_group, rclass
-    syntax varlist(numeric ts) [, LAGrange(numlist min=1 max=2 integer >=0 missing) ///
-        Model(string) DIFFerence *]
+    syntax varlist(numeric ts) [, Lagrange(numlist min=1 max=2 integer >=0 missing) ///
+        Model(string) Difference noRESCale *]
     * Stata's special no-option syntax would alias both settings to one macro.
     * Parse the two overrides explicitly so the global default can be retained.
     local collapse
@@ -104,7 +125,12 @@ program define _xtwct_group, rclass
         else if strlen("`item'")>=3 & substr("nocollapse",1,strlen("`item'"))=="`item'" local nocollapse nocollapse
         else error 198
     }
-    if "`model'"!="" & !inlist(lower("`model'"),"d","di","dif","diff","difference") error 198
+    if "`model'"!="" {
+        local model=lower("`model'")
+        if strpos("difference","`model'")==1 local model difference
+        else if strpos("level","`model'")==1 local model level
+        else error 198
+    }
     if "`collapse'"!="" & "`nocollapse'"!="" error 198
     tsunab terms : `varlist'
     return local variables "`terms'"
@@ -112,6 +138,16 @@ program define _xtwct_group, rclass
     return local collapse "`collapse'"
     return local nocollapse "`nocollapse'"
     return local difference "`difference'"
+    return local model "`model'"
+end
+
+program define _xtwct_initial_metric
+    syntax [anything(name=metric)] [, Ratio(real 0)]
+    local metric=lower(strtrim("`metric'"))
+    if `ratio'!=0 | ("`metric'"!="" & (strlen("`metric'")<2 | strpos("unadjusted","`metric'")!=1)) {
+        display as error "The supported initial metric is wmatrix(unadjusted, ratio(0))."
+        exit 198
+    }
 end
 
 program define _xtwct_as_options, rclass
@@ -147,7 +183,7 @@ program define _xtwct_load
         quietly findfile xtdpdgmmwct_mata.mata
         quietly do "`r(fn)'"
     }
-    capture mata: assert(xtwct_export_guard_version()==1)
+    capture mata: assert(xtwct_export_guard_version()==3)
     if _rc {
         quietly findfile xtdpdgmmwct_export_guard.mata
         quietly do "`r(fn)'"
@@ -169,7 +205,7 @@ program define _xtwct_run, eclass
     syntax varlist(numeric ts min=2) [if] [in], _OBS(varname) ///
         [CTEffects(string asis) TEffects Model(string) ONEstep TWOstep VCE(string asis) ///
          IGMM WCTUPdate(string) NL(string asis) IGMMITerate(integer 500) IGMMEPS(real 1e-10) ///
-         Collapse noCONStant noLEVEL noRESCale WMATrix(string) _REBuild *]
+         Collapse CURtail(numlist max=1 integer >=0 missing) noCONStant noLEVEL noRESCale Wmatrix(string) _REBuild _LEGACYct *]
     local started=clock("`c(current_date)' `c(current_time)'","DMYhms")
     if "`cteffects'`teffects'"=="" {
         display as error "Specify cteffects(baselines) or teffects for time-only WCT."
@@ -177,20 +213,30 @@ program define _xtwct_run, eclass
     }
     if "`onestep'"!="" & "`twostep'"!="" error 198
     local steps=cond("`twostep'"=="",1,2)
-    if "`model'"!="" & !inlist(lower("`model'"),"d","di","dif","diff","difference") {
-        display as error "Version 0.1 supports model(difference) only."
-        error 198
+    local model=lower("`model'")
+    if "`model'"=="" | strpos("difference","`model'")==1 local model difference
+    else if strpos("level","`model'")==1 local model level
+    else error 198
+    if "`model'"=="level" & "`level'"=="nolevel" error 198
+    if "`wmatrix'"!="" _xtwct_initial_metric `wmatrix'
+    quietly xtset
+    local id "`r(panelvar)'"
+    local time "`r(timevar)'"
+    // The panel-cluster sandwich is the robust covariance on this balanced panel.
+    local vcanonical=strtrim(`"`vce'"')
+    gettoken vcmain vcsub : vcanonical, parse(",")
+    gettoken vtype clvar : vcmain
+    local cluster_requested=(strlen("`vtype'")>=2 & strpos("cluster",lower("`vtype'"))==1)
+    if `cluster_requested' {
+        if strtrim("`clvar'")!="`id'" {
+            display as error "The clustering variable must be the xtset panel identifier."
+            error 198
+        }
+        local vce "robust`vcsub'"
     }
-    if "`wmatrix'"!="" & "`wmatrix'"!="unadjusted" {
-        display as error "Version 0.1 requires the matched unadjusted FD initialization."
-        error 198
-    }
+    else if "`vtype'"!="" & strpos("robust",lower("`vtype'"))==1 & strtrim("`clvar'")=="" local vce "robust`vcsub'"
     local asmode=(`"`nl'"'!="")
     local linearig=("`igmm'"!="" & !`asmode')
-    if "`wctupdate'"!="" & !`linearig' {
-        display as error "wctupdate() requires linear igmm."
-        error 198
-    }
     if `linearig' {
         if "`onestep'`twostep'"!="" error 198
         if "`wctupdate'"!="" & !inlist(lower("`wctupdate'"),"matched","projected") error 198
@@ -238,11 +284,22 @@ program define _xtwct_run, eclass
     }
     local baseline
     local explicit
+    local ctspec wct
     if `"`cteffects'"'!="" {
         _xtwct_ctparse `cteffects'
         local baseline "`r(variables)'"
         local explicit "`r(explicit)'"
+        local cteq "`r(equation)'"
+        if "`explicit'"!="" {
+            if "`cteq'"=="level" & "`level'"=="nolevel" {
+                display as error "explicit level conflicts with nolevel."
+                exit 198
+            }
+            if "`cteq'"=="" local cteq=cond("`level'"=="nolevel" | "`_legacyct'"!="","difference","level")
+            local ctspec explicit_`cteq'
+        }
     }
+    local levelct=("`ctspec'"=="explicit_level")
     if `linearig' & "`explicit'"!="" {
         if "`update'"=="projected" {
             display as error "Explicit dated loadings require the full linear IGMM weight update."
@@ -282,6 +339,9 @@ program define _xtwct_run, eclass
     }
     * Parse repeated instrument blocks individually, preserving parentheses.
     local ninst=0
+    local haslevel=0
+    local hasfd=0
+    local allbb=1
     local canonicalinstruments
     local maxiv=0
     local rest `"`options'"'
@@ -307,37 +367,49 @@ program define _xtwct_run, eclass
         if "`r(nocollapse)'"!="" local collapsed=0
         if "`kind'"=="iv" local collapsed=1
         local diff=("`r(difference)'"!="")
+        local target=cond("`r(model)'"=="","`model'","`r(model)'")
         if "`kind'"=="iv" & "`r(collapse)'`r(nocollapse)'"!="" error 198
-        if "`kind'"=="gmm" & `diff' {
-            display as error "Differenced GMM instruments belong to a later system-GMM extension."
-            error 198
-        }
-        local low=cond("`kind'"=="gmm",1,0)
+        local low=("`kind'"=="gmm" & "`target'"=="difference")
         local high=cond("`kind'"=="gmm",.,0)
         if "`lr'"!="" {
             local low : word 1 of `lr'
             local high : word 2 of `lr'
             if "`high'"=="" local high=cond("`kind'"=="iv",`low',.)
         }
+        if "`curtail'"!="" {
+            if !missing(`curtail') & `curtail'>`waves'-1-`diff' error 125
+            if "`kind'"=="gmm" & missing(`low') & !missing(`curtail') local low=0
+        }
         if missing(`low') {
             display as error "A finite nonnegative lower instrument lag is required."
             error 198
         }
         if `high'<`low' error 198
+        if "`curtail'"!="" & "`kind'"=="gmm" & missing(`high') {
+            local high=`curtail'
+            if `high'<`low' error 198
+        }
         local collapseoption=cond("`kind'"=="gmm" & `collapsed',"collapse","")
         local differenceoption=cond(`diff',"difference","")
         local groupcommand=cond("`kind'"=="gmm","gmmiv","iv")
-        local canonicalinstruments "`canonicalinstruments' `groupcommand'(`gvars', lagrange(`low' `high') `collapseoption' `differenceoption')"
+        local canonicalinstruments "`canonicalinstruments' `groupcommand'(`gvars', lagrange(`low' `high') `collapseoption' `differenceoption' model(`target'))"
         foreach term of local gvars {
-            _xtwct_term `term'
+            _xtwct_term `term' instrument
             local ++ninst
             local ib`ninst' "`r(base)'"
             local ilow`ninst'=`low'+r(lag)
             local ihigh`ninst'=cond(missing(`high'),`waves'-1,`high'+r(lag))
             local icoll`ninst'=`collapsed'
-            local idiff`ninst'=`diff'
+            local idiff`ninst'=`diff'+r(difference)
+            if `idiff`ninst''>1 error 198
+            local ilevel`ninst'=("`target'"=="level")
+            if `ilevel`ninst'' {
+                local haslevel=1
+                if !`idiff`ninst'' | `ilow`ninst''==0 local allbb=0
+            }
+            else local hasfd=1
             local ikind`ninst' "`kind'"
-            if !missing(`high') & `ihigh`ninst''>`waves'-1-`diff' {
+            if !missing(`high') & `ihigh`ninst''>`waves'-1-`idiff`ninst'' {
                 display as error "Finite instrument lag bound exceeds available panel history."
                 error 198
             }
@@ -346,13 +418,27 @@ program define _xtwct_run, eclass
                 error 198
             }
             local allbases "`allbases' `r(base)'"
-            if "`kind'"=="iv" local maxiv=max(`maxiv',`ihigh`ninst''+`diff')
+            if "`kind'"=="iv" & !`ilevel`ninst'' local maxiv=max(`maxiv',`ihigh`ninst''+`idiff`ninst'')
         }
     }
     if `ninst'==0 {
         display as error "At least one iv() or gmmiv() block is required."
         error 198
     }
+    if !`hasfd' {
+        display as error "A system fit requires a structural difference-equation instrument block."
+        error 198
+    }
+    if `haslevel' & "`level'"=="nolevel" {
+        display as error "Structural level instruments conflict with nolevel."
+        error 198
+    }
+    if `haslevel' & "`wctupdate'"!="" & ("`ctspec'"!="wct" | lower("`wctupdate'")!="projected") {
+        display as error "For system moments wctupdate(projected) is available on the WCT route."
+        error 198
+    }
+    if !`haslevel' & "`wctupdate'"!="" & !`linearig' error 198
+    if `haslevel' & "`ctspec'"=="wct" local update "projected"
     local allbases : list uniq allbases
     foreach v of local allbases {
         assert !missing(`v')
@@ -379,7 +465,8 @@ program define _xtwct_run, eclass
     }
     _xtwct_load
     mata: xtwct_dictionary("`kvals'","`first'")
-    local levelstart=max(`maxrhs'+1,`maxiv')
+    // Mixed native systems keep all eligible levels; unavailable IV entries are zero.
+    local levelstart=cond(`haslevel',`maxrhs'+1,max(`maxrhs'+1,`maxiv'))
     local eqstart=`levelstart'+1
     local h=`waves'-`eqstart'+1
     if `h'<2 {
@@ -432,6 +519,10 @@ program define _xtwct_run, eclass
     local rawzs
     local partzs
     local znames
+    local levelnames
+    local rawlevelzs
+    local partlevelzs
+    local mlevel=0
     local m=0
     forvalues group=1/`ninst' {
         local base "`ib`group''"
@@ -439,24 +530,38 @@ program define _xtwct_run, eclass
         local pv : word `pos' of `projectedbases'
         local lo=`ilow`group''
         local hi=min(`ihigh`group'',`waves'-1-`idiff`group'')
+        if `haslevel' & `hi'<`lo' {
+            display as error "Instrument block `group' has no supported lag on this panel."
+            error 459
+        }
         if `hi'<`lo' continue
+        local start=cond(`ilevel`group'',`levelstart',`eqstart')
+        local mask=cond(`ilevel`group'',"`levels'","`equations'")
         forvalues lag=`lo'/`hi' {
-            local from=cond(`icoll`group'',`eqstart',max(`eqstart',`lag'+1+`idiff`group''))
-            local to=cond(`icoll`group'',`eqstart',`waves')
+            local from=cond(`icoll`group'',`start',max(`start',`lag'+1+`idiff`group''))
+            local to=cond(`icoll`group'',`start',`waves')
             forvalues date=`from'/`to' {
-                local ++m
-                tempvar rz`m' pz`m'
+                tempvar zr zp
                 local op "L`lag'."
                 if `idiff`group'' local op "D.L`lag'."
-                local cond "`equations' & `wave'>`lag'+`idiff`group''"
+                local cond "`mask' & `wave'>`lag'+`idiff`group''"
                 if !`icoll`group'' local cond "`cond' & `wave'==`date'"
-                quietly generate double `rz`m''=cond(`cond',`op'`base',0)
-                quietly generate double `pz`m''=cond(`cond',`op'`pv',0)
-                assert !missing(`rz`m'',`pz`m'')
-                local rawzs "`rawzs' `rz`m''"
-                local partzs "`partzs' `pz`m''"
+                quietly generate double `zr'=cond(`cond',`op'`base',0)
+                quietly generate double `zp'=cond(`cond',`op'`pv',0)
+                assert !missing(`zr',`zp')
                 local span=cond(`icoll`group'',"pooled","t`date'")
-                local znames "`znames' g`group'_l`lag'_`span'"
+                if `ilevel`group'' {
+                    local ++mlevel
+                    local rawlevelzs "`rawlevelzs' `zr'"
+                    local partlevelzs "`partlevelzs' `zp'"
+                    local levelnames "`levelnames' lev_g`group'_l`lag'_`span'"
+                }
+                else {
+                    local ++m
+                    local rawzs "`rawzs' `zr'"
+                    local partzs "`partzs' `zp'"
+                    local znames "`znames' g`group'_l`lag'_`span'"
+                }
             }
         }
     }
@@ -464,7 +569,10 @@ program define _xtwct_run, eclass
     local prepsteps=cond(`asmode' | `linearig',1,`steps')
     local prepcorr=cond(`asmode' | `linearig',"robust","`correction'")
     local inferstart=clock("`c(current_date)' `c(current_time)'","DMYhms")
-    mata: xtwct_from_stata("`partdy'","`partdxs'","`partzs'", ///
+    if `levelct' | `haslevel' {
+        mata: xtwct_level_support("`kvals'","`id'","`first'","`equations'","`_obs'",`h',`m',"`info'")
+    }
+    else mata: xtwct_from_stata("`partdy'","`partdxs'","`partzs'", ///
         "`rawdy'","`rawdxs'","`rawzs'","`kvals'","`id'","`equations'","`first'", ///
         "`_obs'",`h',`prepsteps',"`prepcorr'","`b'","`V'","`b1'","`W0'","`W1'","`info'")
     mata: xtwct_cache_levels("`allbases'","`projectedbases'",`waves',"`Pi'")
@@ -484,22 +592,25 @@ program define _xtwct_run, eclass
     local nativey "`py'"
     local nativex "`partxs'"
     local nativez "`partzs'"
+    local nativelevelz "`partlevelzs'"
     local nuisance
     local nuisancenames
-    if "`explicit'"!="" & ("`_rebuild'"=="" | `asmode' | `linearig') {
+    if "`explicit'"!="" & ("`_rebuild'"=="" | `asmode' | `linearig' | `levelct' | `haslevel') {
         local route "explicit CT in levels"
         local nativey "`dep'"
         local nativex "`rawxs'"
         local nativez "`rawzs'"
+        local nativelevelz "`rawlevelzs'"
         local index=0
-        forvalues date=`eqstart'/`waves' {
+        local ctstart=cond(`levelct',`levelstart',`eqstart')
+        forvalues date=`ctstart'/`waves' {
             local ++index
             tempvar ct`index' dz`index'
             quietly generate double `ct`index''=(`wave'==`date')
             quietly generate double `dz`index''=D.`ct`index'' if `equations'
             quietly replace `dz`index''=0 if !`equations'
             local nuisance "`nuisance' `ct`index''"
-            local nativez "`nativez' `dz`index''"
+            if !`levelct' local nativez "`nativez' `dz`index''"
             local nuisance_dx "`nuisance_dx' `dz`index''"
             local nuisancenames "`nuisancenames' time`date'"
             local kc=0
@@ -511,22 +622,34 @@ program define _xtwct_run, eclass
                 quietly generate double `dz`index''=D.`ct`index'' if `equations'
                 quietly replace `dz`index''=0 if !`equations'
                 local nuisance "`nuisance' `ct`index''"
-                local nativez "`nativez' `dz`index''"
-            local nuisance_dx "`nuisance_dx' `dz`index''"
+                if !`levelct' local nativez "`nativez' `dz`index''"
+                local nuisance_dx "`nuisance_dx' `dz`index''"
                 local nuisancenames "`nuisancenames' ct`date'_`kc'"
             }
         }
         local nativex "`nativex' `nuisance'"
     }
-    if `asmode' {
-        capture mata: assert(xtwas_version()=="1.2.1")
+    if `asmode' | `levelct' | `haslevel' {
+        capture mata: assert(xtwas_version()=="1.4.0")
         if _rc {
             quietly findfile xtwct_as_mata.mata
             quietly do "`r(fn)'"
         }
         tempvar terminal
         quietly generate byte `terminal'=(`wave'==`waves')
-        if "`explicit'"=="" {
+        if `levelct' | `haslevel' {
+            local aspool=0
+            if `asmode' local aspool=`ascollapsed'
+            local xs=cond("`explicit'"!="","`rawxs'","`partxs'")
+            local fdstruct=cond("`explicit'"!="","`rawzs'","`partzs'")
+            local projectk=cond("`explicit'"!="","","`kvals'")
+            local ctfd=("`ctspec'"=="explicit_difference")
+            mata: xtwas_level_from_stata("`nativey'","`xs'","`fdstruct'","`nuisance'", ///
+                "`id'","`levels'","`equations'","`first'","`_obs'",`steps',`igmmiterate', ///
+                `igmmeps',`asmode',`aspool',"`correction'","`b'","`V'","`b1'","`W0'","`W1'","`asinfo'","`ashistory'", ///
+                "`nativelevelz'","`projectk'",`ctfd')
+        }
+        else if "`explicit'"=="" {
             mata: xtwas_from_stata("`partdy'","`partdxs'","`partzs'","`py' `partxs'", ///
                 "`kvals'","`id'","`equations'","`first'","`terminal'","`_obs'", ///
                 `steps',`igmmiterate',`igmmeps',"`b'","`V'","`b1'","`W0'","`W1'","`asinfo'","`ashistory'",`ascollapsed')
@@ -538,11 +661,11 @@ program define _xtwct_run, eclass
         }
         if "`correction'"=="w" mata: st_matrix("`V'",xtwas_last.V_w_generated)
         mata: st_matrix("`b1'",xtwas_last.b1[1..`p']')
-        mata: xtwct_last.correction="as_support"
+        if !`levelct' mata: xtwct_last.correction="as_support"
         matrix `info'[1,5]=`asinfo'[1,5]
         local inferseconds=(clock("`c(current_date)' `c(current_time)'","DMYhms")-`inferstart')/1000
     }
-    if `linearig' {
+    if `linearig' & !`levelct' & !`haslevel' {
         capture mata: assert(xtwli_version()=="1.0.0")
         if _rc {
             quietly findfile xtwct_linear_igmm.mata
@@ -565,9 +688,12 @@ program define _xtwct_run, eclass
             local nativevc "robust, `opt'"
         }
         local nativeas
+        local leveliv
+        if `levelct' local leveliv "iv(`nativelevelz' `nuisance', model(level))"
+        else if `haslevel' local leveliv "iv(`nativelevelz', model(level))"
         if `asmode' local nativeas "nl(noserial, weight(0)`asopt') igmmiterate(`igmmiterate') igmmeps(`igmmeps') igmmweps(`igmmeps')"
         quietly xtdpdgmm `nativey' `nativex' if `levels', ///
-            iv(`nativez', model(difference)) model(difference) noconstant ///
+            iv(`nativez', model(difference)) `leveliv' model(difference) noconstant ///
             `stage' `nativeas' norescale vce(`nativevc') iterate(1000) ///
             tolerance(1e-14) ltolerance(1e-14) nrtolerance(1e-12)
         assert e(converged)==1 & e(N_g)==`panels'
@@ -576,15 +702,22 @@ program define _xtwct_run, eclass
         matrix `nativeV'=e(V)
         local nativehandle "`e(mopt)'"
         if "`nativehandle'"!="" mata: rmexternal("`nativehandle'")
-        if `asmode' {
+        if `levelct' | (`haslevel' & "`explicit'"!="") {
+            mata: assert(max(abs(st_matrix("`nativeb'")-st_matrix("`b'")):/(1:+abs(st_matrix("`b'"))))<=1e-6)
+            assert abs(`nativeobjective'-`info'[1,5])/(1+abs(`info'[1,5]))<=1e-6
+            mata: assert(max(abs(st_matrix("`nativeV'")-st_matrix("`V'")):/(1:+abs(st_matrix("`V'"))))<=1e-6)
+            local estseconds=(clock("`c(current_date)' `c(current_time)'","DMYhms")-`eststart')/1000
+        }
+        else if `asmode' | `haslevel' {
             mata: assert(max(abs(st_matrix("`nativeb'")-st_matrix("`b'")):/(1:+abs(st_matrix("`b'"))))<=1e-6)
             assert abs(`nativeobjective'-`info'[1,5])/(1+abs(`info'[1,5]))<=1e-6
             if "`correction'"=="w" {
                 mata: assert(max(abs(st_matrix("`nativeV'")-xtwas_last.V_w_conditional):/(1:+abs(xtwas_last.V_w_conditional)))<=1e-6)
             }
-            else {
+            else if "`correction'"=="dc" {
                 mata: assert(max(abs(st_matrix("`nativeV'")-xtwas_last.V_dc_conditional):/(1:+abs(xtwas_last.V_dc_conditional)))<=1e-6)
             }
+            else mata: assert(max(abs(st_matrix("`nativeV'")-st_matrix("`V'")):/(1:+abs(st_matrix("`V'"))))<=1e-6)
             local estseconds=(clock("`c(current_date)' `c(current_time)'","DMYhms")-`eststart')/1000
         }
         else {
@@ -607,7 +740,7 @@ program define _xtwct_run, eclass
     quietly _datasignature `id' `time' `allbases' `kvals', nonames
     local signature "`r(datasignature)'"
     mata: st_local("selectedids",invtokens(strofreal(xtwct_last.ids',"%24.17g")))
-    local savedcte=cond("`explicit'"=="","`baseline'","`baseline', explicit")
+    local savedcte=cond("`explicit'"=="","`baseline'","`baseline', explicit `cteq'")
     local savedct "teffects"
     if `"`cteffects'"'!="" local savedct "cteffects(`savedcte')"
     local savedvce=cond("`correction'"=="uncorrected","robust, nocorrection", ///
@@ -623,6 +756,29 @@ program define _xtwct_run, eclass
         local savedas "igmmiterate(`igmmiterate') igmmeps(`igmmeps')"
         if "`update'"!="explicit" local savedas "wctupdate(`update') `savedas'"
     }
+    if `cluster_requested' local savedvce=subinstr("`savedvce'","robust","cluster `id'",1)
+    local ivprefix=cond(`levelct',"iv_L_","iv_D_")
+    local ctivnames
+    foreach nv of local nuisancenames {
+        local ctivnames "`ctivnames' `ivprefix'`nv'"
+    }
+    if `levelct' | `haslevel' {
+        local firstnames "`znames' `levelnames' `ctivnames'"
+        local finalnames "`firstnames'"
+        if `asmode' {
+            if `ascollapsed' local finalnames "`finalnames' AS_sum_T`lastdate'"
+            else {
+                forvalues j=1/`=`h'-1' {
+                    local t=`firstdate'+`eqstart'+`j'-2
+                    local finalnames "`finalnames' AS_t`t'_T`lastdate'"
+                }
+            }
+        }
+        matrix rownames `W0'=`firstnames'
+        matrix colnames `W0'=`firstnames'
+        matrix rownames `W1'=`finalnames'
+        matrix colnames `W1'=`finalnames'
+    }
     ereturn post `b' `V', obs(`=`panels'*`h'') depname(`dep')
     ereturn matrix wct_b1=`b1'
     ereturn matrix wct_W0=`W0'
@@ -630,6 +786,7 @@ program define _xtwct_run, eclass
     ereturn matrix wct_projection=`Pi'
     ereturn scalar N_g=`panels'
     ereturn scalar wct_h=`h'
+    ereturn scalar wct_N_level=`panels'*(`h'+1)
     ereturn scalar wct_d=`info'[1,4]
     ereturn scalar wct_m=`m'
     ereturn scalar wct_steps=`steps'
@@ -657,13 +814,32 @@ program define _xtwct_run, eclass
     ereturn local wct_route "`route'"
     ereturn local ivar "`id'"
     ereturn local tvar "`time'"
-    ereturn local wct_version "0.4.0"
+    ereturn local wct_ct_spec "`ctspec'"
+    ereturn local wct_version "0.5.1"
+    if "`explicit'"!="" & (`levelct' | `asmode' | `linearig') {
+        local momentnames "`znames'"
+        foreach nv of local nuisancenames {
+            local momentnames "`momentnames' `ivprefix'`nv'"
+        }
+        local nct : word count `nuisancenames'
+        ereturn local wct_moments "`momentnames'"
+        ereturn scalar wct_m_ab=`m'
+        ereturn scalar wct_m_ct=`nct'
+        ereturn scalar wct_m_nl=0
+        ereturn scalar wct_m=`m'+`nct'
+    }
+    if "`explicit'"!="" {
+        ereturn local wct_ct_instrument_equation "`cteq'"
+        ereturn local wct_ct_moments "`ctivnames'"
+        ereturn local wct_ct_coefficients "`nuisancenames'"
+        ereturn local wct_route "explicit CT, `cteq' instruments"
+    }
     if `asmode' {
         local routekind=cond("`explicit'"=="","projected","explicit")
         local momentnames "`znames'"
         if "`explicit'"!="" {
             foreach nv of local nuisancenames {
-                local momentnames "`momentnames' iv_D_`nv'"
+                local momentnames "`momentnames' `ivprefix'`nv'"
             }
         }
         local lin : word count `momentnames'
@@ -713,7 +889,12 @@ program define _xtwct_run, eclass
     }
     if `linearig' {
         local scope=cond("`correction'"=="dc","complete empirical derivative","Windmeijer-type correction")
+        if `levelct' | `haslevel' matrix `asinfo'[1,4]=`info'[1,4]
         matrix colnames `asinfo'=N h m d objective stages rebuilt_foc parameter_change weight_change spectral_radius jacobian_condition
+        if `levelct' | `haslevel' {
+            local i=colsof(`ashistory')-3
+            mata: st_matrix("`ashistory'",st_matrix("`ashistory'")[,(1,`i',`i'+2,`i'+3,`i'+1)])
+        }
         matrix colnames `ashistory'=stage objective parameter_change weight_change rebuilt_foc
         ereturn local wct_route_kind "`update'"
         ereturn local wct_route "`update' linear IGMM"
@@ -735,14 +916,47 @@ program define _xtwct_run, eclass
         ereturn scalar wct_m_nl=0
         local momentnames "`znames'"
         foreach nv of local nuisancenames {
-            local momentnames "`momentnames' iv_D_`nv'"
+            local momentnames "`momentnames' `ivprefix'`nv'"
         }
         ereturn local wct_moments "`momentnames'"
         ereturn matrix wct_igmm_diagnostics=`asinfo'
         ereturn matrix wct_igmm_history=`ashistory'
     }
+    if `levelct' ereturn local wct_normalization "all modeled level dates free; no additional common intercept or baseline slope"
+    else if "`explicit'"!="" ereturn local wct_normalization "first modeled level loading set to zero; dated differences instrument themselves"
+    if `levelct' & !`asmode' & !`linearig' {
+        ereturn local wct_algorithm "`savedstage'"
+        ereturn scalar wct_realized_stages=`steps'
+    }
+    if `haslevel' {
+        local family=cond(`allbb',"AB_BB","AB_LEVEL")
+        if `asmode' local family "`family'_AS"
+        local systemroute=cond("`explicit'"=="","projected","explicit")
+        ereturn local wct_moment_family "`family'"
+        ereturn local wct_route_kind "`systemroute'"
+        ereturn local wct_update "`systemroute'"
+        ereturn local wct_route "`ctspec' system moments"
+        ereturn local wct_engine "Mata mixed difference and level GMM"
+        ereturn local wct_inference_scope "`systemroute' `correction' panel contributions"
+        ereturn local wct_algorithm "`savedstage'"
+        ereturn local wct_level_moments "`levelnames'"
+        ereturn local wct_moments "`finalnames'"
+        if !`asmode' & !`linearig' ereturn scalar wct_realized_stages=`steps'
+        ereturn scalar wct_m_ab=`m'
+        ereturn scalar wct_m_level=`mlevel'
+        local nct : word count `nuisancenames'
+        ereturn scalar wct_m_ct=`nct'
+        local total : word count `finalnames'
+        ereturn scalar wct_m_nl=`total'-`m'-`mlevel'-`nct'
+        ereturn scalar wct_m=`total'
+    }
     ereturn local vce "robust"
     ereturn local vcetype "Robust"
+    if `cluster_requested' {
+        ereturn local vce "cluster"
+        ereturn local clustvar "`id'"
+        ereturn scalar N_clust=`panels'
+    }
     _xtwct_header xtdpdgmm
     ereturn local wct_xtdpdgmm `"`r(header)'"'
     _xtwct_header reghdfe

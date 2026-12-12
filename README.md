@@ -1,16 +1,16 @@
-# xtdpdgmmwct 0.4.0
+# xtdpdgmmwct 0.5.1
 
 > **Alpha — working version, untested outside the development environment.**
 
-`xtdpdgmmwct` fits dynamic panel models with covariates' trends (CT) by difference GMM in Stata 18 or later. It requires complete, balanced panels. The within-CT (WCT) transformation projects each required level variable on an intercept and time-invariant baseline covariates separately at each date. The command supports linear Arellano–Bond (AB) moments, optional terminal Ahn–Schmidt (AS) moments, and a paired Hausman-type test for structural coefficients.
+`xtdpdgmmwct` estimates dynamic panel models with covariates' trends in Stata 18 or later. Use Arellano–Bond (AB) moments for difference GMM or add Blundell–Bond (BB) level moments for system GMM. The command also supports terminal Ahn–Schmidt (AS) moments and a paired Hausman-type test for structural coefficients. It requires complete, balanced panels.
 
-[Download the ZIP](https://github.com/gdipietra/xtdpdgmmwct/archive/refs/heads/main.zip) · [Stata Brasil 2026 talk (PDF)](docs/stata-brasil-2026-12-11-official.pdf) · [Runnable synthetic example](examples/xtdpdgmmwct_example.do)
+[Download the ZIP](https://github.com/gdipietra/xtdpdgmmwct/archive/refs/heads/main.zip) · [Stata Brasil 2026 talk (PDF)](docs/stata-brasil-2026-12-11-official.pdf) · [Full synthetic example](examples/xtdpdgmmwct_example.do)
 
 Send feedback to Giovanni Di Pietra at [di.pietra.giovanni@gmail.com](mailto:di.pietra.giovanni@gmail.com).
 
 ## Install in Stata
 
-Install any missing dependencies from the upstream sources below. The local checks used `xtdpdgmm` 2.7.2, `reghdfe` 6.14.1, `ftools` 2.50.0, and `require` 1.4.0. The tested `reghdfe` version requires `require` 1.3.1 or later and `ftools` 2.50.0 or later. The commands below install the versions currently distributed by each upstream source.
+Install any missing dependencies from their upstream sources. The local checks used `xtdpdgmm` 2.7.2, `reghdfe` 6.14.1, `ftools` 2.50.0, and `require` 1.4.0. The tested `reghdfe` version requires `ftools` 2.50.0 or later and `require` 1.3.1 or later.
 
 ```stata
 net install require, from("https://raw.githubusercontent.com/sergiocorreia/stata-require/master/src/")
@@ -21,9 +21,9 @@ net install reghdfe, from("https://raw.githubusercontent.com/sergiocorreia/reghd
 net install xtdpdgmm, from("https://www.kripfganz.de/stata/")
 ```
 
-The wrapper calls Sebastian Kripfganz's `xtdpdgmm` for GMM estimation and comparisons. It uses Sergio Correia and Noah Constantine's `reghdfe` for the dated projections. You can also install `xtdpdgmm` with `ssc install xtdpdgmm`. Use Stata's `which` command with each package name to check which copy Stata will load. [xtdpdgmm](https://kripfganz.de/stata/xtdpdgmm.html) · [reghdfe](https://github.com/sergiocorreia/reghdfe#install) · [ftools](https://github.com/sergiocorreia/ftools) · [require](https://github.com/sergiocorreia/stata-require)
+The wrapper calls Sebastian Kripfganz's `xtdpdgmm` for GMM estimation and comparisons. It uses Sergio Correia and Noah Constantine's `reghdfe` for the dated projections. You can also install `xtdpdgmm` with `ssc install xtdpdgmm`. Use Stata's `which` command with each package name to check which copy Stata will load. [xtdpdgmm](https://www.kripfganz.de/stata/xtdpdgmm.html) · [reghdfe](https://github.com/sergiocorreia/reghdfe#install) · [ftools](https://github.com/sergiocorreia/ftools) · [require](https://github.com/sergiocorreia/stata-require)
 
-Extract the ZIP and replace the example path below with the folder containing `xtdpdgmmwct.pkg`. Stata normally installs packages into your user-level `PLUS` directory. To install into the `PERSONAL` directory shown by `sysdir`, first run `net set ado PERSONAL`. [Stata's `net` manual](https://www.stata.com/manuals/rnet.pdf)
+Extract the ZIP and substitute the folder containing `xtdpdgmmwct.pkg` for the example path below. Stata normally installs into `PLUS`. To use the `PERSONAL` directory shown by `sysdir`, first run `net set ado PERSONAL`. [Stata's `net` manual](https://www.stata.com/manuals/rnet.pdf)
 
 ```stata
 net install xtdpdgmmwct, from("C:/path/to/xtdpdgmmwct-main")
@@ -31,57 +31,58 @@ which xtdpdgmmwct
 help xtdpdgmmwct
 ```
 
-Run the example in a fresh Stata session or save your work first. The do-file clears the data in memory and generates a balanced panel using a fixed seed.
+If you already installed an earlier version from the same location, add `replace` to `net install`. Use a fresh Stata session after updating. For a session-only setup, add the extracted folder with `adopath ++ "C:/path/to/xtdpdgmmwct-main"`.
+
+## Quick AB+BB example
+
+Save your work or start a fresh Stata session. The first line replaces the data in memory with a synthetic panel and declares it with `xtset`. Run this block from the extracted folder using Stata's Do-file Editor.
 
 ```stata
-do "C:/path/to/xtdpdgmmwct-main/examples/xtdpdgmmwct_example.do"
+do "examples/xtdpdgmmwct_example.do" setup
+xtdpdgmmwct y L.y x, ///
+    gmmiv(y, lagrange(2 2) model(diff)) ///
+    gmmiv(x, lagrange(1 1) model(diff)) ///
+    gmmiv(y, lagrange(1 1) difference model(level)) ///
+    cte(baseline) twostep vce(cluster id, dc)
 ```
 
-For a session-only setup, add the extracted folder with `adopath ++ "C:/path/to/xtdpdgmmwct-main"`, then check the command and run the example as shown above.
+The first two blocks use lagged levels of `y` and `x` as instruments for the differenced equation. The third uses last period's change in `y` as an instrument for the level equation. `model()` selects the equation and `difference` transforms the instrument source. The wrapper defaults to `model(diff)` for blocks with no target when you omit the global `model()` option. To run every example, run `do "examples/xtdpdgmmwct_example.do"` without the `setup` argument.
 
-## Linear Arellano–Bond models
+## Choose how to handle covariates' trends
 
-Use `cte(baseline_vars)` for WCT with baseline covariates and `te` for time intercepts alone. Use `cte(baseline_vars, explicit)` to estimate the dated CT coefficients in the level equation, normalizing them at the first modeled level date. Supply at least one `gmmiv()` or `iv()` block and choose lags that fit your model's timing and exogeneity assumptions.
+The command lets time-invariant baseline covariates have different coefficients, or loadings, at each date. Each specification also allows a separate intercept at each modeled date, subject to the normalization below.
 
-### Iterated GMM
+- **Projected WCT (`cte(baseline)` or `te`).** Use within-CT (WCT) to partial out the dated baseline terms and estimate the structural coefficients from the projected histories. The command fits each required level variable on an intercept and the baseline covariates separately at each date. Use `te` for projections on time intercepts alone.
+- **Explicit level CT (`cte(baseline, explicit level)` or `cte(baseline, explicit)`).** Use this route to estimate and report the dated loadings jointly with the structural coefficients. The dated columns instrument themselves in the level equation. The first modeled date has a free loading, so its common baseline component can be absorbed by the dated loadings.
+- **Explicit difference CT (`cte(baseline, explicit diff)`).** Use this route to reproduce the first-date normalization that bare `explicit` used in 0.4.0. The first modeled loading is fixed at zero and the nuisance instruments enter the differenced equation. A common loading cancels in first differences. The first-date baseline component remains in the level residual, where it affects what the BB instrument must be orthogonal to.
 
-For linear AB, Giovanni Di Pietra recommends `igmm vce(robust, dc)` after fitting each dated WCT projection once. The two update rules differ in how they form the next GMM weighting matrix.
+For BB, justify the level moments separately from the AB difference moments. A lagged change must be orthogonal to the level error under the chosen CT specification, including the part of the unit effect left in that error. This requires an appropriate restriction on the initial conditions as well as valid instrument timing. The corresponding projected and explicit level restrictions can agree in population under the maintained assumptions. The projected and explicit fits can differ in finite samples. The normalized explicit difference specification can change the population restriction itself. [Blundell and Bond (1998)](https://www.sciencedirect.com/science/article/pii/S0304407698000098)
 
-- `wctupdate(matched)` is the default. It keeps the WCT projections fixed and recovers the dated CT loadings at each stage to compute the full-model panel scores used in the update. On a common nonsingular branch, matched WCT and explicit CT give the same structural coefficients and corrected covariance when the sample, nuisance space, instruments, weighting scheme, and covariance convention align.
-- `wctupdate(projected)` forms the next weighting matrix from the projected residuals. Its structural estimates can differ from the matched estimates starting at the third stage. The author conjectures that continued iteration may reduce the effect of projection on the structural estimates even without recovering new CT loadings.
+## Weight updates and inference
 
-The `vce()` option selects the covariance calculation. For WCT, the double correction in `vce(robust, dc)` accounts for estimation of the projections and feedback through the weight updates. Linear IGMM defaults to the Windmeijer-style correction, `vce(robust, wc)`.
+For **linear AB without structural level instruments**, Giovanni Di Pietra recommends `igmm vce(robust, dc)` after fitting each dated WCT projection once. The default `wctupdate(matched)` keeps those projections fixed and recovers the dated CT loadings at each step to form the full-model panel scores. On a common nonsingular branch, with aligned samples, instruments, weights, nuisance spaces and covariance conventions, the structural coefficients and corrected covariance match those from `cte(..., explicit diff)`. The optional `wctupdate(projected)` uses projected scores. Estimates can differ from the matched fit starting at the third stage. The author conjectures that further projected iteration can reduce the effect of projection even without updating the CT loadings.
 
-### Paired comparison
+For **WCT system GMM**, the weight updates use projected panel scores, the rule selected by `wctupdate(projected)`. The joint update uses both the difference and level moments. Explicit system fits estimate the dated loadings jointly and use scores from the fitted explicit model.
 
-The example stores the fit with baseline trends as `withct`, fits a time-intercept-only model, and runs `estat hausman withct (L.y)`. This tests whether the two persistence estimates have the same probability limit by using the cross covariance of their paired panel contributions.
+Corrected two-step and iterated fits support the Windmeijer-style correction, `vce(robust, wc)`, and the full double correction, `vce(robust, dc)`. Both account for estimation of the dated projections in WCT weight updates. `dc` follows the full estimation path, including changes in the preliminary fit, moment Jacobians and updated weights. `vce(cluster id, dc)` uses `id` as the declared panel identifier.
 
-Use the same panels, equation dates, moment family, estimation route, step convention, and covariance correction in both fits. Keep the original data in memory so Stata can reconstruct the panel contributions.
+The full example fits a linear AB model with and without baseline trends, then runs `estat hausman withct (L.y)`. The test uses the cross covariance of the paired panel contributions to test whether the two persistence estimates have the same probability limit. Both fits must share panel IDs, equation dates, moment family, estimation route, step convention and covariance correction. Keep the original data available so Stata can reconstruct those contributions.
 
-## Nonlinear Ahn–Schmidt moments
+## Sample and additional moments
 
-To add terminal AS moments, specify `nl(noserial, weight(0))`, choose `twostep` or `igmm`, and specify `vce(robust, wc)` or `vce(robust, dc)`. These moments pair the terminal level residual with admissible earlier differenced residuals. Their validity depends on the model's error and timing assumptions.
+Declare the panel with `xtset`. Use numeric panel IDs, identical consecutive dates one time unit apart, and enough initial and lagged observations for at least two usable differenced equations. Use finite baseline covariates that are constant within each panel. `if` and `in` must select whole panels. Retain complete histories for estimation and postestimation because `e(sample)` marks only the differenced rows. Supply structural instruments for both equations when fitting a system, and check that the moment set identifies the structural coefficients and gives nonsingular weights.
 
-The preliminary fit uses AB moments alone. Subsequent weights use both moment blocks and their cross covariance. At these later stages, projected and explicit CT fits can give different estimates and covariances in finite samples. The `wctupdate()` option is reserved for linear AB IGMM.
-
-## Data and diagnostics
-
-Declare the panel with `xtset`. Each panel needs a numeric identifier, the same consecutive dates one time unit apart, and enough initial and lagged observations for at least two usable differenced equations. Baseline covariates must be finite and constant within each panel. When using `if` or `in`, select whole panels. `e(sample)` marks the differenced equations, so retain the complete histories when fitting or reconstructing a model.
-
-Stata reports an error if the specification is unsupported, required values are missing, the system is rank deficient, or the fit fails to converge. After a successful linear IGMM fit, inspect `e(wct_igmm_history)` and `e(wct_igmm_diagnostics)`. See `help xtdpdgmmwct` for full syntax, options for collapsing moments, covariance choices, and saved results.
+Add terminal AS moments with `nl(noserial, weight(0))`, `twostep` or `igmm`, and an explicit choice of `wc` or `dc`. These moments multiply the terminal level residual by admissible earlier differenced residuals. A rich BB instrument set can already span an AS product and make the moment covariance singular, so the weight update fails. See `help xtdpdgmmwct` for instrument construction, moment counts and convergence diagnostics.
 
 ## Local validation
 
-Installation from the GitHub ZIP into a clean personal ado directory passed in Stata/SE 18 for Windows (20 December 2023 build). The check used isolated local copies of the dependencies listed above. Stata rendered the installed help as text in batch mode, and the quick example ran successfully.
-
-On the 300-unit synthetic panel, matched and explicit CT IGMM converged in eight stages. Their structural coefficients and covariance matrix agreed within an absolute tolerance of `1e-8`. The ordinary projected fit converged in seven stages. The paired test returned χ²(1) = 6.97134 (*p* = 0.00828). The two-step AB+AS fit used three terminal moments with `dc` inference.
-
-These checks cover one synthetic panel and one Stata build. Empirical instrument validity, confidence-interval coverage, and portability to other Stata environments remain unverified.
+A clean installation into `PERSONAL` passed in Stata/SE 18 for Windows with isolated copies of the upstream dependencies. The checks ran the installed help example and the full synthetic do-file. System GMM coefficients and both weight matrices were compared with native fits for 39 synthetic specifications. Native marginal covariance comparisons covered the 25 cases that share a covariance definition. Separate numerical checks covered the generated projections, panel contributions and paired covariance. These checks cover the recorded software environment and specifications. Empirical instrument validity, confidence-interval coverage and portability remain unverified.
 
 ## References
 
 - Ahn, S. C., and P. Schmidt (1995). Efficient estimation of models for dynamic panel data. *Journal of Econometrics* 68, 5–27. [Publisher](https://www.sciencedirect.com/science/article/abs/pii/030440769401641C)
 - Arellano, M., and S. Bond (1991). Some tests of specification for panel data: Monte Carlo evidence and an application to employment equations. *Review of Economic Studies* 58, 277–297. [Paper](https://doi.org/10.2307/2297968)
+- Blundell, R., and S. Bond (1998). Initial conditions and moment restrictions in dynamic panel data models. *Journal of Econometrics* 87, 115–143. [Publisher](https://www.sciencedirect.com/science/article/pii/S0304407698000098)
 - Hansen, B. E., and S. Lee (2021). Inference for iterated GMM under misspecification. *Econometrica* 89, 1419–1447. [Publisher](https://onlinelibrary.wiley.com/doi/abs/10.3982/ECTA16274)
 - Hausman, J. A. (1978). Specification tests in econometrics. *Econometrica* 46, 1251–1271. [Paper](https://www.jstor.org/stable/1913827)
 - Hwang, J., B. Kang, and S. Lee (2022). A doubly corrected robust variance estimator for linear GMM. *Journal of Econometrics* 229, 276–298. [Publisher](https://www.sciencedirect.com/science/article/pii/S0304407621000166)

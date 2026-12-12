@@ -51,6 +51,10 @@ program define _xtwct_hausman, rclass
             }
             local family`side' "`e(wct_moment_family)'"
             local route`side' "`e(wct_route_kind)'"
+            local ctspec`side' "`e(wct_ct_spec)'"
+            local legacy
+            if "`ctspec`side''"=="" & ///
+                regexm("`e(wct_version)'","^0\.[1-4]\.[0-9]+($|-)") local legacy "_legacyct"
             local correction`side' "`e(wct_correction)'"
             local stages`side'=e(wct_steps)
             local idlist`side' "`e(wct_ids)'"
@@ -68,16 +72,20 @@ program define _xtwct_hausman, rclass
             quietly keep if `keep'
             quietly xtset `panel' `date'
             quietly generate long `originalrow'=_n
-            quietly xtdpdgmmwct _reconstruct `replay' _obs(`originalrow')
+            quietly xtdpdgmmwct _reconstruct `replay' _obs(`originalrow') `legacy'
+            if "`ctspec`side''"=="" local ctspec`side' "`e(wct_ct_spec)'"
+            if "`ctspec`side''"!="`e(wct_ct_spec)'" error 459
             if "`e(wct_signature)'"!="`signature'" {
                 display as error "Required data or complete-panel support changed since estimation."
                 error 459
             }
-            if "`family`side''"=="AB_AS" {
+            if inlist("`family`side''","AB_AS","AB_BB","AB_BB_AS","AB_LEVEL","AB_LEVEL_AS") | "`ctspec`side''"=="explicit_level" {
                 mata: assert(max(abs(st_matrix("`expectedb'")'-xtwas_last.b):/(1:+abs(xtwas_last.b)))<=1e-8)
                 mata: assert(max(abs(st_matrix("`expectedb1'")'-xtwas_last.b1[1..cols(st_matrix("`expectedb1'"))]):/(1:+abs(st_matrix("`expectedb1'")')))<=1e-8)
                 local score "xtwas_last.phi"
                 if "`correction`side''"=="w" local score "xtwas_last.phi_w_generated"
+                if "`correction`side''"=="robust" local score "xtwas_last.phi_robust"
+                if "`correction`side''"=="uncorrected" local score "xtwas_last.phi_conventional"
             }
             else if "`family`side''"=="AB" & "`e(wct_algorithm)'"=="igmm" {
                 mata: assert(max(abs(st_matrix("`expectedb'")'-xtwli_last.b):/(1:+abs(xtwli_last.b)))<=1e-8)
@@ -99,7 +107,9 @@ program define _xtwct_hausman, rclass
             restore
             local preserved=0
         }
-        if "`family1'"!="`family2'" | "`route1'"!="`route2'" {
+        if "`family1'"!="`family2'" | "`route1'"!="`route2'" | ///
+            ("`ctspec1'"!="`ctspec2'" & (inlist("explicit_level","`ctspec1'","`ctspec2'") | ///
+            inlist("`family1'","AB_BB","AB_BB_AS","AB_LEVEL","AB_LEVEL_AS"))) {
             display as error "Paired models must use the same moment family and estimator route."
             error 459
         }
@@ -137,7 +147,8 @@ program define _xtwct_hausman, rclass
     return matrix V_joint=`joint'
     return matrix delta=`delta'
     return matrix V_delta=`VD'
-    if "`family1'"=="AB_AS" display as text "Hausman-type test with paired `route1' AB+AS `correction1' contributions"
+    if inlist("`family1'","AB_BB","AB_BB_AS","AB_LEVEL","AB_LEVEL_AS") display as text "Hausman-type test with paired `route1' system-GMM `correction1' contributions"
+    else if "`family1'"=="AB_AS" display as text "Hausman-type test with paired `route1' AB+AS `correction1' contributions"
     else if "`family1'"=="AB" display as text "Hausman-type test with paired `route1' IGMM `correction1' contributions"
     else display as text "Hausman-type test with paired full-`correction1' contributions" 
     display as text "H0: selected structural probability limits are equal"

@@ -1,14 +1,31 @@
 capture mata: mata drop xtwct_export()
+capture mata: mata drop xtwct_export_guard_version()
+capture mata: mata drop xtwct_level_support()
 mata:
-real scalar xtwct_export_guard_version() return(1)
+real scalar xtwct_export_guard_version() return(3)
+void xtwct_level_support(string scalar k,string scalar id,string scalar first,
+    string scalar eq,string scalar obs,real scalar h,real scalar m,string scalar info)
+{
+    external struct xtwct_result scalar xtwct_last
+    xtwct_last=xtwct_result()
+    xtwct_last.ids=st_data(.,id,first); xtwct_last.N=rows(xtwct_last.ids)
+    xtwct_last.K=J(xtwct_last.N,1,1)
+    if(strtrim(k)!="") xtwct_last.K=(xtwct_last.K,st_data(.,tokens(k),first))
+    xtwct_last.d=cols(xtwct_last.K); xtwct_last.obs=st_data(.,obs,eq)
+    xtwct_last.correction="level_support"
+    st_matrix(info,(xtwct_last.N,h,m,xtwct_last.d,.))
+}
 void xtwct_export(string scalar directory)
 {
     external struct xtwct_result scalar xtwct_last
     real scalar i,j,n,h,p,m,d,fh,waves
     real matrix A
     string rowvector names
-    if(xtwct_last.correction=="as_support" | xtwct_last.correction=="linear_igmm_support" | st_global("e(wct_moment_family)")=="AB_AS" | st_global("e(wct_algorithm)")=="igmm")
-        xtwct_fail("use the estimator-specific IGMM or AS matrices for this fit")
+    if(anyof(("as_support","linear_igmm_support","level_support"),xtwct_last.correction) |
+        st_global("e(wct_moment_family)")=="AB_AS" | st_global("e(wct_algorithm)")=="igmm" |
+        st_global("e(wct_ct_spec)")=="explicit_level" |
+        anyof(("AB_BB","AB_BB_AS","AB_LEVEL","AB_LEVEL_AS"),st_global("e(wct_moment_family)")))
+        xtwct_fail("the affine WCT export requires a finite-step matched WCT fit")
     n=xtwct_last.N; h=xtwct_last.h; p=xtwct_last.p; m=xtwct_last.m; d=xtwct_last.d
     A=(xtwct_last.ids#J(h,1,1),J(n,1,1)#(1::h),xtwct_last.Yraw,xtwct_last.Y)
     names=("id","t","y_raw","y_wct")

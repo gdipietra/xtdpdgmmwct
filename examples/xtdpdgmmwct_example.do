@@ -1,4 +1,4 @@
-* Synthetic balanced panel for xtdpdgmmwct 0.4.0.
+* Synthetic balanced panel for xtdpdgmmwct 0.5.1.
 * This example replaces the data in memory. Save your work before running it.
 * Run with the argument setup to generate only the panel used in the help.
 version 18.0
@@ -41,7 +41,7 @@ matrix `matchedb' = e(b)
 matrix `matchedV' = e(V)
 
 * 2. Explicit dated CT. Verify equality for the structural coefficients and V.
-xtdpdgmmwct y L.y x, `instruments' cte(baseline, explicit) igmm vce(robust, dc)
+xtdpdgmmwct y L.y x, `instruments' cte(baseline, explicit diff) igmm vce(robust, dc)
 assert "`e(wct_update)'" == "explicit"
 mata: assert(max(abs(st_matrix("e(b)")[1,1..2] - st_matrix("`matchedb'"))) < 1e-8)
 mata: assert(max(abs(st_matrix("e(V)")[1..2,1..2] - st_matrix("`matchedV'"))) < 1e-8)
@@ -63,5 +63,17 @@ matrix list r(V_joint)
 xtdpdgmmwct y L.y x, `instruments' cte(baseline) nl(noserial, weight(0)) twostep vce(robust, dc)
 assert "`e(wct_moment_family)'" == "AB_AS" & e(wct_m_nl) == 3
 matrix list e(wct_as_diagnostics)
+
+* 6. Free loadings in levels, including the first modeled wave.
+xtdpdgmmwct y L.y x, `instruments' cte(baseline, explicit level) twostep vce(robust, dc)
+assert "`e(wct_ct_spec)'" == "explicit_level" & e(wct_m_ct) == 10
+assert e(wct_N_level) == 1500 & e(N) == 1200
+display "First-date intercept " _b[time2] " and baseline loading " _b[ct2_1]
+
+* 7. Add a lagged first difference for the level equation.
+local bb gmmiv(y, lagrange(1 1) difference model(level))
+xtdpdgmmwct y L.y x, `instruments' `bb' cte(baseline) twostep vce(cluster id, dc)
+assert e(wct_m_ab)==8 & e(wct_m_level)==4 & e(wct_m_ct)==0
+assert "`e(wct_moment_family)'"=="AB_BB"
 
 display as result "XTDPDGMMWCT_EXAMPLE_COMPLETE"

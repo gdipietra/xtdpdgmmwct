@@ -1,9 +1,9 @@
 {smcl}
-{* *! public alpha 0.4.0 11dec2026}{...}
-{title:xtdpdgmmwct -- Balanced difference GMM with covariates' trends}
+{* *! public alpha 0.5.1 12dec2026}{...}
+{title:xtdpdgmmwct -- Balanced dynamic panel GMM with covariates' trends}
 
 {pstd}{bf:Alpha — working version, untested outside the development environment.}
-Version 0.4.0 for Stata 18. Send feedback to {browse "mailto:di.pietra.giovanni@gmail.com":di.pietra.giovanni@gmail.com}.
+Version 0.5.1 for Stata 18. Send feedback to {browse "mailto:di.pietra.giovanni@gmail.com":di.pietra.giovanni@gmail.com}.
 
 {title:Quick example}
 {pstd}After installation, run these lines from the extracted ZIP folder. The
@@ -33,11 +33,12 @@ from {browse "https://www.kripfganz.de/stata/":Sebastian Kripfganz's Stata page}
 {title:Syntax}
 {p 8 12 2}
 {cmd:xtdpdgmmwct} {it:y} {it:regressors} {ifin},
-{cmd:cteffects(}{it:baseline_fvvarlist} [{cmd:, explicit}]{cmd:)}{cmd:|teffects}
-[{cmd:gmmiv(}{it:varlist}{cmd:, lagrange(}{it:lower upper}{cmd:)} [{cmd:collapse}]{cmd:)}]
-[{cmd:iv(}{it:varlist} [{cmd:, lagrange(}{it:lower upper}{cmd:)} {cmd:difference}]{cmd:)}]
+{cmd:cteffects(}{it:baseline_fvvarlist} [{cmd:, explicit} [{cmd:level}|{cmd:difference}]]{cmd:)}|{cmd:teffects}
+[{cmd:gmmiv(}{it:varlist} [{cmd:,} {it:block_options}]{cmd:)}]
+[{cmd:iv(}{it:varlist} [{cmd:,} {it:block_options}]{cmd:)}]
 [{cmd:onestep}|{cmd:twostep}|{cmd:igmm}] [{cmd:wctupdate(matched}|{cmd:projected)}]
-[{cmd:collapse}] [{cmd:nl(noserial, weight(0)} [{cmd:collapse}|{cmd:nocollapse}]{cmd:)}]
+[{cmd:model(level}|{cmd:difference)}] [{cmd:collapse}] [{cmd:curtail(}{it:#}{cmd:)}]
+[{cmd:nl(noserial, weight(0)} [{cmd:collapse}|{cmd:nocollapse}]{cmd:)}]
 [{cmd:vce(robust}[{cmd:, wc}|{cmd:dc}|{cmd:nocorrection}]{cmd:)}]
 
 {pstd}{cmd:cte()} abbreviates {cmd:cteffects()}. Use {cmd:teffects} (or {cmd:te})
@@ -47,9 +48,19 @@ for time-only WCT. Free time intercepts are included in every dictionary.
 collapse are supported.
 
 {pstd}{cmd:cte(z1 z2)} partials out dated projections on (1,z1,z2).
-{cmd:cte(z1 z2, explicit)} estimates dated CT coefficients in the LEVEL
-equation, normalized at the first modeled level date, then differences that
-equation. Baseline variables must be finite and constant within panel.
+{cmd:cte(z1 z2, explicit)} and {cmd:cte(z1 z2, explicit level)} estimate
+one coefficient per dictionary column at every modeled level date. The
+dated columns instrument themselves in level equations. With only time
+intercepts this spans native {cmd:xtdpdgmm, teffects}. The date-specific
+loadings include the common projection of the individual effect onto the
+dictionary. Their differences identify changes in the CT coefficients.
+{cmd:cte(z1 z2, explicit difference)} (abbreviated {cmd:diff}) sets the
+first loading to zero and uses the differenced dated columns as instruments
+in the difference equations. This reproduces the 0.4.0 explicit specification.
+Outer {cmd:nolevel} with unqualified {cmd:explicit} also selects difference,
+and conflicts with {cmd:explicit level}. A qualifier requires {cmd:explicit}.
+Both routes retain the structural AB instruments in differences, including
+under {cmd:model(diff)}. Baseline variables must be finite and constant within panel.
 Factor variables are allowed in the baseline dictionary. Structural and
 instrument variables accept ordinary lags, not leads or nonlinear transforms;
 create intended transforms as variables before calling the command.
@@ -61,12 +72,45 @@ if/in selects whole panels, including initial observations. Required values
 may not be missing. No automatic complete-case selection or regularization is
 performed. Instrument dates remain the researcher's responsibility.
 
-{pstd}Only model(difference) is supported; this is the wrapper default.
-The initial covariance is the panel mean of Z_i'H_D Z_i, with H_D diagonal 2
-and adjacent entries -1. The second-step covariance is the uncentered mean
-of preliminary panel-score outer products. Instruments are materialized
-from the common specification and supplied as equivalent standard columns
-to native xtdpdgmm. Free dated nuisance instruments belong to the FD model.
+{title:Difference and level equations}
+
+{pstd}Both block types accept {cmd:lagrange()}, {cmd:difference} and
+{cmd:model(level)} or {cmd:model(difference)}. GMM blocks also accept
+{cmd:collapse} or {cmd:nocollapse}. Supply at least one difference-equation instrument block. The wrapper
+defaults to {cmd:model(difference)}. A global {cmd:model(level)} changes the
+default for blocks without a local {cmd:model()}. A block's {cmd:difference}
+suboption differences the source variable. Its {cmd:model()} selects the equation.
+
+{phang2}{cmd:xtdpdgmmwct y L.y, gmmiv(y, lagrange(2 2) model(diff)) gmmiv(y, lagrange(1 1) difference model(level)) cte(z) twostep vce(robust, dc)}{p_end}
+{pstd}This example uses lagged y for the difference equation and lagged
+first differences of y for the level equation. The latter require orthogonality
+to the level error, including the residual unit effect. The corresponding
+initial-condition restriction must be justified for the selected CT model.
+{cmd:e(wct_m_ab)}, {cmd:e(wct_m_level)}, {cmd:e(wct_m_ct)} and
+{cmd:e(wct_m_nl)} count difference, structural level, CT and nonlinear moments.
+
+{pstd}With {cmd:cte(z)} or {cmd:te}, the system uses the projected histories
+and updates the weight from their panel scores. This is {cmd:wctupdate(projected)}. Its w and dc corrections
+account for estimating the dated projections. With {cmd:explicit level}, the
+level instruments use the residual after all dated loadings are estimated.
+With {cmd:explicit diff} the first dated loading is fixed to zero. A paired
+test compares fits on the same supported estimation route.
+With normalized difference CT, the common component of the first-date loading
+remains in the level residual. In an AR(1), a sufficiently rich set of BB and
+CT instruments can span a terminal AS product exactly, making the updated
+score covariance singular. Choose an identified set of moments.
+
+{pstd}{cmd:curtail(#)} caps an open GMM lag range. With {cmd:gmmiv()}, a single
+lag argument is a lower bound. With {cmd:iv()}, that argument selects one lag.
+{cmd:vce(cluster} {it:panelvar}{cmd:, dc)} uses the panel-level correction.
+
+{pstd}The structural AB instrument block uses {cmd:model(difference)}.
+Let D be the first-difference matrix. For FD instruments Z the initial
+covariance averages Z'DD'Z across panels. With explicit level CT the
+joint instruments on modeled levels stack D'Z, any structural level
+instruments, and the dated CT columns.
+The initial covariance averages F'F, including the cross terms.
+Each subsequent update uses uncentered outer products of the full panel scores.
 
 {pstd}For linear AB, one-step is the default and uses panel-robust covariance. Two-step uses
 full w unless vce(robust,dc) is specified. vce(robust,nocorrection) reports
@@ -75,14 +119,14 @@ both terms and uncentered contribution products. dc includes empirical
 Jacobian/weight and projection variation and only removes numerical mean
 roundoff. Coefficient covariance is sum of contribution outer products / N^2.
 
-{pstd}BB/system GMM, CUE, custom initial weights, centered
+{pstd}CUE, custom initial weights, centered
 weight updates, small-sample scaling, observation weights, other clustering,
 and unbalanced panels are outside the supported scope. The command stops
 with a Stata error when it rejects an option, a sample, or a rank-deficient
 fit. Exact full/WCT equality requires matching samples, nuisance spaces,
 moments, weights and nonsingular full and reduced systems.
 
-{title:Linear iterated GMM}
+{title:Linear Arellano-Bond iterated GMM}
 
 {pstd}For linear AB the author's practical preference is
 {cmd:igmm vce(robust, dc)} after fitting each dated WCT projection once.
@@ -90,7 +134,7 @@ moments, weights and nonsingular full and reduced systems.
 outer products. The default {cmd:wctupdate(matched)} holds the projection
 fits fixed, recovers the dated nuisance loadings at each stage, and rebuilds
 the weight from the implied full panel residuals. On matching nonsingular branches, its structural
-estimates and corrected covariance reproduce explicit level CT. With
+estimates and corrected covariance reproduce {cmd:explicit difference}. With
 {cmd:cte(z1 z2, explicit) igmm}, the full model also posts its dated loadings.
 
 {pstd}{cmd:igmm wctupdate(projected)} uses projected residuals for every
@@ -115,20 +159,25 @@ route. {cmd:e(wct_realized_stages)}, {cmd:e(wct_igmm_history)} and
 report changes in parameters and weights, the rebuilt equations, the update
 spectral radius and the implicit-Jacobian condition. {cmd:e(wct_W1)} contains
 the reported final metric inverse on the moment coordinates for that route.
+On the explicit level route the scaled first-order condition is evaluated in
+the fitted QR coordinates. The fixed-point Jacobian condition number is reported
+in the original coefficient coordinates.
 
 {title:AB with terminal Ahn-Schmidt moments}
 
 {pstd}{cmd:nl(noserial, weight(0))} adds products of the terminal level residual
 and each earlier admissible differenced residual. The difference ending at the
-terminal date is excluded. The preliminary estimate uses AB alone. Choose
+terminal date is excluded. The preliminary estimate uses the linear FD, any structural level, and
+explicit CT moments, assigning zero weight to AS. Choose
 {cmd:twostep} or {cmd:igmm} and specify {cmd:vce(robust, wc)} (alias {cmd:w}) or
-{cmd:vce(robust, dc)}. Each updated weight includes the AB-AS cross covariances.
+{cmd:vce(robust, dc)}. Each updated weight includes the cross covariances between all retained moments.
 The AS restrictions require the maintained error and timing assumptions.
 
 {pstd}{cmd:te} or {cmd:cte(z1 z2)} fits ordinary projected AB+AS.
-{cmd:cte(, explicit)} or {cmd:cte(z1 z2, explicit)} fits the normalized dated
-CT model in levels. Their structural first steps agree on aligned data. The
-subsequent estimates can differ in finite samples. {cmd:wctupdate()} selects
+{cmd:cte(z1 z2, explicit level)} estimates every dated loading, including the
+first. The terminal residual then contains the estimated common loading, which
+can change AS products and subsequent estimates relative to {cmd:explicit diff}.
+{cmd:wctupdate()} selects
 an update rule for linear AB IGMM only.
 
 {pstd}The reported {cmd:e(V)} uses the selected route's panel contributions.
@@ -148,7 +197,7 @@ AS products within panel before computing weights and standard errors.
 Global {cmd:collapse} applies both operations. A local {cmd:nocollapse}
 keeps its block dated. Explicit dated CT nuisance instruments retain their
 original columns. Collapsing changes the restrictions used for estimation
-and can change identification. The initial AB block must identify the slopes.
+and can change identification. The preliminary linear system must identify the slopes.
 
 {pstd}In AB+AS fits {cmd:e(wct_m_ab)}, {cmd:e(wct_m_ct)} and {cmd:e(wct_m_nl)}
 give the AB, nuisance and AS counts. {cmd:e(wct_as_collapsed)} records the
@@ -160,6 +209,13 @@ and inference, with {cmd:e(wct_W0)} restricted to the preliminary linear block.
 the explicit route also reports the dated CT coefficients. e(sample) marks FD
 equation rows only. Earlier observations still supply projection/lag support;
 if e(sample) is not a valid way to refit this complete-panel command.
+{cmd:e(wct_ct_spec)} records wct, explicit_level or explicit_difference.
+{cmd:e(wct_firstlevel)}, {cmd:e(wct_lastdate)} and {cmd:e(wct_N_level)}
+record the modeled level support. Dates in coefficient names count waves from
+the start of the balanced history. Level nuisance instruments have prefix iv_L_.
+{cmd:e(wct_ct_coefficients)} and {cmd:e(wct_ct_moments)} list the dated columns.
+On the mixed level route both weights contain all linear instruments and their
+cross blocks. The preliminary weight excludes nonlinear coordinates.
 e(wct_b1), e(wct_W0), e(wct_W1), dictionary/moment names, selected IDs,
 source-data signature, and serializable replay specification describe the fit.
 
@@ -188,7 +244,9 @@ a numerical equivalence check, not a valid nondegenerate Hausman test.
 
 {pstd}Source data must remain unchanged for reconstruction after estimates
 store/restore or save/use; row order may change. The command uses the saved
-panel IDs and original-variable specification, not private native Mata handles.
+panel IDs and original-variable specification. Saved 0.4.0 explicit fits
+reconstruct with difference instruments. A level-mode pair requires both
+estimates to use explicit level instruments.
 Other estat commands and predict are deliberately rejected until mapped.
 
 {title:Examples}

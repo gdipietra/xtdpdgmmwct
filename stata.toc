@@ -1,3 +1,3 @@
 v 3
 d Giovanni Di Pietra's Stata packages
-p xtdpdgmmwct Balanced difference GMM with covariates' trends (public alpha)
+p xtdpdgmmwct Balanced dynamic panel GMM with covariates' trends (alpha 0.5.1)
