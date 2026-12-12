@@ -111,6 +111,41 @@ Add terminal AS moments with `nl(noserial, weight(0))`, `twostep` or `igmm`, and
 
 The installation check uses a clean personal ado directory in Stata/SE 18 for Windows. It renders the installed help, runs the complete synthetic example and checks mixed factor terms and collinearity diagnostics. Empirical instrument validity, finite-sample coverage and portability to other environments remain unverified.
 
+## Estimation time on the PSID example
+
+The tables report **median seconds per fit across 20 timed calls** to each specification. The benchmark uses version 0.7.0 and [Richard Williams’s PSID example](https://academicweb.nd.edu/~rwilliam/dynamic/) with 595 individuals observed over seven dates. The AR(1) model for log weeks worked allows the intercept and the coefficients on sex, race, education and initial experience to vary over time. Every fit requests `vce(robust, dc)`.
+
+### Linear Arellano–Bond moments
+
+| AB instruments | Two-step explicit | Two-step WCT | Iterated explicit | Iterated WCT |
+|---|---:|---:|---:|---:|
+| Lags 2–6 by date (15) | 6.96 | 4.33 | 6.83 | 1.60 |
+| Lag 2 by date (5) | 5.72 | 2.95 | 3.17 | 1.47 |
+| Lags 2–6 collapsed (5) | 5.56 | 3.23 | 3.50 | 1.56 |
+
+The explicit times include constructing five date indicators and 20 interactions and fitting `xtdpdgmm` with the controls as their own instruments in differences. This sets the loadings to zero at the first modeled date, as in `cte(..., explicit diff)`. Bare `explicit` uses level instruments in 0.7.0. The WCT times include dated projections and corrected inference in `xtdpdgmmwct`. With matched updates, the persistence coefficients and corrected standard errors agreed within `1e-8` in all six comparisons.
+
+The times compare complete workflows. For iterated GMM, native `xtdpdgmm` used `igmmiterate(1000) igmmeps(1e-12) igmmweps(1e-12)`. The wrapper used its default `igmmiterate(500) igmmeps(1e-10)` and its own convergence checks. Both the stopping rules and the cost per iteration affect elapsed time.
+
+### Adding terminal Ahn–Schmidt moments
+
+| AB moments | AS moments | Iterated explicit | Iterated WCT |
+|---|---|---:|---:|
+| 15 dated | 4 dated | 0/20 fits | 5.79 |
+| 5 collapsed | 4 dated | 0/20 fits | 4.03 |
+| 15 dated | 1 collapsed | 12.99 | 5.85 |
+| 5 collapsed | 1 collapsed | 12.12 | 3.92 |
+
+Both routes used `xtdpdgmmwct` with lags 2–6 and iterated GMM. With four dated AS moments, the explicit difference fit stopped at the line search for dated AB instruments and reached the 500-stage limit for collapsed AB instruments. The counts show successful fits out of 20 attempts. With AS collapsed, both routes converged and gave different persistence estimates. The linear equivalence result applies to the first table.
+
+**Timing protocol.** Stata ran 20 complete rounds on one fixed sample, with one warm-up per configuration at the start of each session. After an interruption during round 17, the second session repeated that entire round and finished the batch. The incomplete round is excluded. Each configuration occupied each position once. The timer excluded data loading, panel setup and postestimation. Linear AB ran quietly. Both AB + AS routes logged their output. Times varied across rounds. For iterated GMM with 15 dated AB moments, the middle 50% of times spanned 6.26–7.97 seconds for explicit CT and 1.04–2.47 seconds for WCT.
+
+**Test system.** Intel Core i7-1255U (10 cores, 12 logical processors), 16 GB RAM, 64-bit Windows 11 Home (build 26300.10251 for rounds 1–16 and 26300.10253 for rounds 17–20), Stata/SE 18 (20 December 2023), `xtdpdgmm` 2.7.2 and `reghdfe` 6.14.1.
+
+## AI assistance
+
+Giovanni Di Pietra used OpenAI Codex to help derive and check econometric results, write and revise Stata and Mata code, design and run numerical checks, and prepare the examples and documentation. The author is responsible for the econometric claims and the released software.
+
 ## References
 
 - Ahn, S. C., and P. Schmidt (1995). Efficient estimation of models for dynamic panel data. *Journal of Econometrics* 68, 5–27. [Publisher](https://www.sciencedirect.com/science/article/abs/pii/030440769401641C)
