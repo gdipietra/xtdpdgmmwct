@@ -1,6 +1,6 @@
 v 3
 d xtdpdgmmwct: Balanced dynamic panel GMM with covariates' trends
-d Alpha 0.5.1. Working version, untested outside the development environment.
+d Alpha 0.6.1. Working version, untested outside the development environment.
 d Requires Stata 18, xtdpdgmm, reghdfe, and its dependencies ftools and require.
 d Author: Giovanni Di Pietra
 d Feedback: di.pietra.giovanni@gmail.com
@@ -14,6 +14,17 @@ f xtdpdgmmwct_mata.mata
 f xtdpdgmmwct_export_guard.mata
 f xtwct_linear_igmm.mata
 f xtwct_as_mata.mata
+f xtwct_ctmap.ado
+f xtwct_projection_cache.mata
+f xtwct_postdata.ado
+f xtwct_postdata.mata
+f xtwct_postphi.ado
+f xtwct_ctwald.ado
+f xtwct_ctwald.mata
+f xtwct_ctdistance.ado
+f xtwct_ctdistance.mata
+f xtwct_overid.ado
+f xtwct_overid.mata
 f xtdpdgmmwct.sthlp
 f examples/xtdpdgmmwct_example.do
 e

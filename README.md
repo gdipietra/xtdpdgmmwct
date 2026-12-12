@@ -1,4 +1,4 @@
-# xtdpdgmmwct 0.5.1
+# xtdpdgmmwct 0.6.1
 
 > **Alpha — working version, untested outside the development environment.**
 
@@ -48,6 +48,24 @@ xtdpdgmmwct y L.y x, ///
 
 The first two blocks use lagged levels of `y` and `x` as instruments for the differenced equation. The third uses last period's change in `y` as an instrument for the level equation. `model()` selects the equation and `difference` transforms the instrument source. The wrapper defaults to `model(diff)` for blocks with no target when you omit the global `model()` option. To run every example, run `do "examples/xtdpdgmmwct_example.do"` without the `setup` argument.
 
+## Baseline characteristics and specification tests
+
+This example uses three regions and a continuous baseline characteristic. Each date has its own region differences and a common slope on `baseline`. Run it after the `setup` line above.
+
+```stata
+generate byte region = 1 + mod(id-1, 3)
+xtdpdgmmwct y L.y x, gmmiv(y, lag(2 2)) gmmiv(x, lag(1 1)) ///
+    cte(i.region c.baseline) twostep vce(robust, dc)
+estat ctmap
+estat ctwald
+estat ctdistance
+estat overid
+```
+
+Use `cte(i.region##c.baseline)` to allow a separate slope in each region. `estat ctmap` links each date and factor term to the saved projection rows and any explicit coefficient names. It reports the rank and condition number of the baseline matrix. The command identifies constant or dependent terms if the requested coefficients cannot be estimated separately.
+
+The Wald and common-weight distance tests assess whether the nonconstant loadings are equal across dates. Both allow a different intercept at each date. `estat overid` reports Hansen statistics with the estimation weight and with a weight rebuilt at the reported coefficients. A joint loading test requires sufficient rank even when the structural estimate exists. The chi-square approximations assume fixed dimensions, valid moments and regular identification.
+
 ## Choose how to handle covariates' trends
 
 The command lets time-invariant baseline covariates have different coefficients, or loadings, at each date. Each specification also allows a separate intercept at each modeled date, subject to the normalization below.
@@ -76,7 +94,7 @@ Add terminal AS moments with `nl(noserial, weight(0))`, `twostep` or `igmm`, and
 
 ## Local validation
 
-A clean installation into `PERSONAL` passed in Stata/SE 18 for Windows with isolated copies of the upstream dependencies. The checks ran the installed help example and the full synthetic do-file. System GMM coefficients and both weight matrices were compared with native fits for 39 synthetic specifications. Native marginal covariance comparisons covered the 25 cases that share a covariance definition. Separate numerical checks covered the generated projections, panel contributions and paired covariance. These checks cover the recorded software environment and specifications. Empirical instrument validity, confidence-interval coverage and portability remain unverified.
+The installation check uses a clean personal ado directory in Stata/SE 18 for Windows. It renders the installed help, runs the complete synthetic example and checks mixed factor terms and collinearity diagnostics. Empirical instrument validity, finite-sample coverage and portability to other environments remain unverified.
 
 ## References
 

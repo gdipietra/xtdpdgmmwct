@@ -11,7 +11,7 @@ struct xtwct_result {
     string scalar correction
 }
 
-string scalar xtwct_version() return("0.1.0")
+string scalar xtwct_version() return("0.6.1")
 
 void xtwct_fail(string scalar msg)
 {
@@ -30,16 +30,40 @@ real matrix xtwct_inv(real matrix A, string scalar label)
     return((out+out')/2)
 }
 
-void xtwct_dictionary(string scalar variables, string scalar first)
+void xtwct_dictionary(string scalar variables, string scalar first,
+    string scalar terms, string scalar condition)
 {
-    real matrix K
+    real matrix K, basis
+    real scalar j, r
+    real colvector sv
+    string rowvector labels
     if(strtrim(variables)=="") K=J(sum(st_data(.,first)),1,1)
     else {
         K=st_data(.,tokens(variables),first)
         K=(J(rows(K),1,1),K)
     }
-    if (rows(K)<=cols(K) | rank(K)<cols(K) | hasmissing(K))
-        xtwct_fail("baseline dictionary must have full column rank and N>d")
+    if (hasmissing(K)) xtwct_fail("missing baseline covariate")
+    if (rows(K)<=cols(K)) {
+        errprintf("CT dictionary has %g columns including the intercept and %g panels.\n",cols(K),rows(K))
+        xtwct_fail("the number of panels must exceed the dictionary dimension")
+    }
+    r=rank(K)
+    if (r<cols(K)) {
+        // Keep original order. Diagnose the first dependent columns only on failure.
+        labels=tokens(terms)
+        basis=K[,1]
+        errprintf("CT dictionary rank %g of %g, including the intercept.\n",r,cols(K))
+        for (j=2;j<=cols(K);j++) {
+            if (min(K[,j])==max(K[,j]))
+                errprintf("  %s is constant on the selected panels (value %g).\n",labels[j-1],K[1,j])
+            else if (rank((basis,K[,j]))==cols(basis))
+                errprintf("  %s is collinear with the intercept or earlier terms.\n",labels[j-1])
+            else basis=(basis,K[,j])
+        }
+        xtwct_fail("revise cte() to identify every requested loading")
+    }
+    sv=svdsv(K:/sqrt(colsum(K:^2)))
+    st_numscalar(condition,max(sv)/min(sv))
 }
 
 struct xtwct_result scalar xtwct_compute(

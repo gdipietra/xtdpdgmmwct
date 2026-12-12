@@ -1,4 +1,4 @@
-* Synthetic balanced panel for xtdpdgmmwct 0.5.1.
+* Synthetic balanced panel for xtdpdgmmwct 0.6.1.
 * This example replaces the data in memory. Save your work before running it.
 * Run with the argument setup to generate only the panel used in the help.
 version 18.0
@@ -75,5 +75,17 @@ local bb gmmiv(y, lagrange(1 1) difference model(level))
 xtdpdgmmwct y L.y x, `instruments' `bb' cte(baseline) twostep vce(cluster id, dc)
 assert e(wct_m_ab)==8 & e(wct_m_level)==4 & e(wct_m_ct)==0
 assert "`e(wct_moment_family)'"=="AB_BB"
+
+* 8. Three groups, a common continuous slope and a free time intercept.
+generate byte region = 1 + mod(id-1, 3)
+xtdpdgmmwct y L.y x, `instruments' cte(i.region c.baseline) twostep vce(robust, dc)
+estat ctmap
+assert r(rank)==4 & r(condition)<.
+estat ctwald
+assert r(df)==12 & r(full_fits)==0 & inrange(r(p),0,1)
+estat ctdistance
+assert r(df)==12 & r(full_fits)==0 & inrange(r(p),0,1)
+estat overid
+assert r(df_J)==6 & r(chi2_J)<. & r(chi2_J_u)<.
 
 display as result "XTDPDGMMWCT_EXAMPLE_COMPLETE"

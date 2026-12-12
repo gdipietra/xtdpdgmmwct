@@ -1,9 +1,15 @@
 *! xtdpdgmmwct paired panel inference 03dec2026
 program define xtdpdgmmwct_post, rclass
     version 18.0
-    gettoken subcommand rest : 0
+    gettoken subcommand rest : 0, parse(" ,")
+    if inlist("`subcommand'","ctwald","ctdistance","overid","ctmap") {
+        if "`e(cmd)'"!="xtdpdgmmwct" error 301
+        xtwct_`subcommand' `rest'
+        return add
+        exit
+    }
     if !inlist("`subcommand'","haus","hausm","hausma","hausman") {
-        display as error "Only estat hausman is mapped for xtdpdgmmwct."
+        display as error "Available: estat ctwald, estat ctdistance, estat overid, estat ctmap and estat hausman."
         exit 198
     }
     _xtwct_hausman `rest'
@@ -64,6 +70,23 @@ program define _xtwct_hausman, rclass
             local replay `"`e(wct_replay)'"'
             local panel "`e(ivar)'"
             local date "`e(tvar)'"
+            mata: st_local("storedrows", strofreal(rows(st_matrix("e(wct_structural_if)"))))
+            if `storedrows'>0 {
+                quietly xtwct_postdata
+                mata: xtwct_pd.phi=st_matrix("e(wct_structural_if)")
+                mata: assert(rows(xtwct_pd.phi)==xtwct_pd.n & cols(xtwct_pd.phi)==xtwct_pd.p)
+                mata: assert(mreldif(quadcross(xtwct_pd.phi,xtwct_pd.phi)/xtwct_pd.n^2, ///
+                    st_matrix("e(V)")[1..xtwct_pd.p,1..xtwct_pd.p])<1e-8)
+                if `side'==1 {
+                    matrix `bR'=`selectedb'
+                    mata: `pR'=xtwct_pd.phi[,strtoreal(tokens("`positions'"))]
+                }
+                else {
+                    matrix `bU'=`selectedb'
+                    mata: `pU'=xtwct_pd.phi[,strtoreal(tokens("`positions'"))]
+                }
+                continue
+            }
             preserve
             local preserved=1
             tempvar keep originalrow

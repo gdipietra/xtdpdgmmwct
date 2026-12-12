@@ -10,6 +10,10 @@ program define xtdpdgmmwct_core, eclass
         _xtwct_run `remaining' _rebuild
         exit
     }
+    if "`internal'"=="_postdesign" {
+        _xtwct_run `remaining' _onlydesign
+        exit
+    }
     if replay() {
         if "`e(cmd)'"!="xtdpdgmmwct" error 301
         _xtwct_display
@@ -69,6 +73,15 @@ program define _xtwct_display
     }
     else display as text "Covariance: `e(wct_correction)'; `e(wct_steps)'-step; unit-panel normalization" 
     ereturn display
+    if e(wct_m_ct)>0 & e(wct_m_ct)<. {
+        display as text "Wave 1 corresponds to `e(tvar)' = " as result e(wct_support_firstdate)
+        local j=0
+        foreach term in `e(wct_dictionary)' {
+            local ++j
+            display as text "  ct<wave>_`j'    " as result "`term'"
+        }
+        display as text "Use {cmd:estat ctmap} for dated coefficient names."
+    }
 end
 
 program define _xtwct_ctparse, rclass
@@ -178,7 +191,7 @@ program define _xtwct_load
         capture quietly reghdfe
         if !inlist(_rc,0,301) error _rc
     }
-    capture mata: assert(xtwct_version()=="0.1.0")
+    capture mata: assert(xtwct_version()=="0.6.1")
     if _rc {
         quietly findfile xtdpdgmmwct_mata.mata
         quietly do "`r(fn)'"
@@ -188,6 +201,112 @@ program define _xtwct_load
         quietly findfile xtdpdgmmwct_export_guard.mata
         quietly do "`r(fn)'"
     }
+end
+
+program define _xtwct_absorption, rclass
+    args wave terms values
+    // Classify the expanded, nonomitted columns. This works for grouped
+    // varlists, changed base levels and independent blocks in any order.
+    local candidates
+    local blocks
+    local j=0
+    foreach term of local terms {
+        local ++j
+        local v : word `j' of `values'
+        _ms_parse_parts `term'
+        if "`r(type)'"=="factor" {
+            local group "`r(name)'"
+            local candidates : list candidates | group
+            local i : list posof "`group'" in candidates
+            local main`i' "`main`i'' `v'"
+        }
+        if "`r(type)'"!="interaction" continue
+        local factors
+        local continuous
+        forvalues k=1/`r(k_names)' {
+            if "`r(op`k')'"=="c" local continuous "`continuous' c.`r(name`k')'"
+            else local factors "`factors' `r(name`k')'"
+        }
+        local nf : word count `factors'
+        if !inlist(`nf',1,2) continue
+        if `nf'==2 & "`continuous'"!="" continue
+        local key : subinstr local continuous " " "#", all
+        local g : word 1 of `factors'
+        local h : word 2 of `factors'
+        local product=substr("`key'",2,.)
+        if wordcount("`continuous'")==1 local product=substr("`product'",3,.)
+        local block "`g':`h':`product'"
+        local blocks : list blocks | block
+        local b : list posof "`block'" in blocks
+        local group`b' "`g'"
+        local second`b' "`h'"
+        local product`b' "`product'"
+        local cross`b' "`cross`b'' `v'"
+    }
+
+    // The expanded K has passed its rank check. With an intercept,
+    // G-1 independent group indicators span the full categorical space.
+    local groups
+    local slopes "`values'"
+    local i=0
+    foreach group of local candidates {
+        local ++i
+        quietly fvexpand i.`group'
+        local count`i'=wordcount("`r(varlist)'")-1
+        if wordcount("`main`i''")!=`count`i'' continue
+        local groups "`groups' `group'"
+        local slopes : list slopes - main`i'
+    }
+
+    // A complete interaction with a continuous product supplies G-1
+    // deviations plus the common slope. Two categorical effects require
+    // (G-1)(H-1) deviations. Keep incomplete interactions as literal columns.
+    local absorb
+    local factorial
+    local covered
+    local b=0
+    foreach block of local blocks {
+        local ++b
+        local g "`group`b''"
+        local h "`second`b''"
+        if !(`: list g in groups') continue
+        local i : list posof "`g'" in candidates
+        local n : word count `cross`b''
+        if "`h'"!="" {
+            if !(`: list h in groups') continue
+            local j : list posof "`h'" in candidates
+            if `n'!=`count`i''*`count`j'' continue
+            local absorb "`absorb' `wave'#`g'#`h'"
+            local factorial "`factorial' `g'#`h'"
+            local covered "`covered' `g' `h'"
+        }
+        else {
+            local product "`product`b''"
+            local pos : list posof "`product'" in terms
+            if !`pos' | `n'!=`count`i'' continue
+            local v : word `pos' of `values'
+            local bygroup`i' "`bygroup`i'' `v'"
+            local slopes : list slopes - v
+            local label=cond(strpos("`product'","#"),"`product'","c.`product'")
+            local factorial "`factorial' `g'##`label'"
+        }
+        local slopes : list slopes - cross`b'
+    }
+    foreach g of local groups {
+        local i : list posof "`g'" in candidates
+        local x=strtrim("`bygroup`i''")
+        if wordcount("`x'")>1 local x "(`x')"
+        if "`x'"!="" local absorb "`absorb' `wave'#`g'##c.`x'"
+        else if !(`: list g in covered') local absorb "`absorb' `wave'#`g'"
+    }
+    if "`absorb'"=="" local absorb "`wave'"
+    foreach v of local slopes {
+        local absorb "`absorb' `wave'#c.`v'"
+    }
+    return local absorb = strtrim("`absorb'")
+    return local groups = strtrim("`groups'")
+    return local factorial = strtrim("`factorial'")
+    return scalar cellcache=(wordcount("`groups'")==1 & strtrim("`slopes'")=="" & "`factorial'"=="")
 end
 
 program define _xtwct_header, rclass
@@ -205,7 +324,8 @@ program define _xtwct_run, eclass
     syntax varlist(numeric ts min=2) [if] [in], _OBS(varname) ///
         [CTEffects(string asis) TEffects Model(string) ONEstep TWOstep VCE(string asis) ///
          IGMM WCTUPdate(string) NL(string asis) IGMMITerate(integer 500) IGMMEPS(real 1e-10) ///
-         Collapse CURtail(numlist max=1 integer >=0 missing) noCONStant noLEVEL noRESCale Wmatrix(string) _REBuild _LEGACYct *]
+         Collapse CURtail(numlist max=1 integer >=0 missing) noCONStant noLEVEL noRESCale Wmatrix(string) _REBuild _LEGACYct ///
+         _ONLYDesign _POSTPI(name) _POSTSIG(string) _POSTDICT(string asis) _POSTHASH(real -1) *]
     local started=clock("`c(current_date)' `c(current_time)'","DMYhms")
     if "`cteffects'`teffects'"=="" {
         display as error "Specify cteffects(baselines) or teffects for time-only WCT."
@@ -458,13 +578,36 @@ program define _xtwct_run, eclass
         foreach term of local expanded {
             _ms_parse_parts `term'
             if r(omit) continue
-            fvrevar `term'
-            local kvals "`kvals' `r(varlist)'"
+            if "`r(type)'"=="variable" local k "`r(name)'"
+            else {
+                // fvrevar can reuse a dummy left by the caller even after its
+                // underlying category was changed. Evaluate the current data.
+                tempvar k
+                quietly generate double `k'=`term'
+            }
+            local kvals "`kvals' `k'"
             local knames "`knames' `term'"
         }
     }
     _xtwct_load
-    mata: xtwct_dictionary("`kvals'","`first'")
+    if "`_postpi'"!="" {
+        quietly _datasignature `id' `time' `allbases' `kvals', nonames
+        if "`r(datasignature)'"!="`_postsig'" | strtrim("`knames'")!=strtrim("`_postdict'") {
+            display as error "Required panel histories or factor-variable dictionary changed since estimation."
+            error 459
+        }
+        local pisources : colnames `_postpi'
+        if "`pisources'"!="`allbases'" error 503
+        if `_posthash'>=0 & `_posthash'<. {
+            mata: st_local("intact",strofreal(hash1(st_matrix("`_postpi'"),.,1)==`_posthash'))
+            if !`intact' {
+                display as error "Stored dated projection coefficients differ from the saved fit."
+                error 459
+            }
+        }
+    }
+    tempname kcondition
+    mata: xtwct_dictionary("`kvals'","`first'","`knames'","`kcondition'")
     // Mixed native systems keep all eligible levels; unavailable IV entries are zero.
     local levelstart=cond(`haslevel',`maxrhs'+1,max(`maxrhs'+1,`maxiv'))
     local eqstart=`levelstart'+1
@@ -476,24 +619,46 @@ program define _xtwct_run, eclass
     tempvar levels equations
     quietly generate byte `levels'=(`wave'>=`levelstart')
     quietly generate byte `equations'=(`wave'>=`eqstart')
-    local absorb "`wave'"
-    foreach k of local kvals {
-        local absorb "`absorb' `wave'#c.`k'"
+    _xtwct_absorption "`wave'" "`knames'" "`kvals'"
+    local absorb "`r(absorb)'"
+    local fegroups "`r(groups)'"
+    local fefactorial "`r(factorial)'"
+    local cellcache=r(cellcache)
+    local projectionbackend "dated_slopes"
+    local keepsingles
+    if "`fegroups'"!="" {
+        local projectionbackend "dated_group_fe"
+        // A singleton group is a zero residual, still on the panel's support.
+        local keepsingles keepsingletons nowarn
     }
+    if "`_postpi'"!="" local projectionbackend "saved_coefficients"
     local j=0
     local projectedbases
     local projectionstart=clock("`c(current_date)' `c(current_time)'","DMYhms")
     foreach v of local allbases {
         local ++j
         tempvar projection`j'
-        quietly reghdfe `v', absorb(`absorb') residuals(`projection`j'') tolerance(1e-13)
-        assert e(sample)==1
-        assert !missing(`projection`j'')
+        if "`_postpi'"!="" {
+            quietly generate double `projection`j''=.
+        }
+        else {
+            quietly reghdfe `v', absorb(`absorb') residuals(`projection`j'') tolerance(1e-13) `keepsingles'
+            assert e(sample)==1
+            assert !missing(`projection`j'')
+        }
         local projectedbases "`projectedbases' `projection`j''"
+    }
+    if "`_postpi'"!="" {
+        mata: xtwct_postres_all("`allbases'","`projectedbases'","`kvals'","`first'",`waves',"`_postpi'",`cellcache')
+        if `_posthash'<0 | missing(`_posthash') {
+            mata: xtwct_postverify("`allbases'","`projectedbases'","`kvals'","`first'",`waves')
+        }
     }
     local projectionseconds=(clock("`c(current_date)' `c(current_time)'","DMYhms")-`projectionstart')/1000
     local pos : list posof "`dep'" in allbases
     local py : word `pos' of `projectedbases'
+    local loadcols "`pos'"
+    local loadlags 0
     local rawxs
     local partxs
     local rawdxs
@@ -502,6 +667,8 @@ program define _xtwct_run, eclass
         local base "`rb`j''"
         local lag=`rl`j''
         local pos : list posof "`base'" in allbases
+        local loadcols "`loadcols' `pos'"
+        local loadlags "`loadlags' `lag'"
         local pv : word `pos' of `projectedbases'
         tempvar rx`j' px`j' rdx`j' pdx`j'
         quietly generate double `rx`j''=L`lag'.`base'
@@ -565,6 +732,13 @@ program define _xtwct_run, eclass
             }
         }
     }
+    if "`_onlydesign'"!="" {
+        mata: xtwct_postcapture("`id'","`first'","`levels'","`equations'","`kvals'","`dep'","`rawxs'", ///
+            "`py'","`partxs'","`rawzs'","`partzs'","`rawlevelzs'","`partlevelzs'",`h')
+        mata: xtwct_pd.Pi=xtwct_postloadings(st_matrix("`_postpi'"),strtoreal(tokens("`loadcols'")), ///
+            strtoreal(tokens("`loadlags'")),xtwct_pd.d,`levelstart',`h'+1)
+        exit
+    }
     tempname b V b1 W0 W1 info Pi asinfo ashistory nativeb nativeV
     local prepsteps=cond(`asmode' | `linearig',1,`steps')
     local prepcorr=cond(`asmode' | `linearig',"robust","`correction'")
@@ -575,7 +749,12 @@ program define _xtwct_run, eclass
     else mata: xtwct_from_stata("`partdy'","`partdxs'","`partzs'", ///
         "`rawdy'","`rawdxs'","`rawzs'","`kvals'","`id'","`equations'","`first'", ///
         "`_obs'",`h',`prepsteps',"`prepcorr'","`b'","`V'","`b1'","`W0'","`W1'","`info'")
-    mata: xtwct_cache_levels("`allbases'","`projectedbases'",`waves',"`Pi'")
+    capture mata: assert(xtwctp_version()==1)
+    if _rc {
+        quietly findfile xtwct_projection_cache.mata
+        quietly do "`r(fn)'"
+    }
+    mata: xtwctp_cache("`allbases'","`projectedbases'",`waves',"`Pi'",`cellcache',"`_postpi'")
     local pinames
     forvalues date=1/`waves' {
         local pinames "`pinames' wave`date'_cons"
@@ -784,11 +963,21 @@ program define _xtwct_run, eclass
     ereturn matrix wct_W0=`W0'
     ereturn matrix wct_W1=`W1'
     ereturn matrix wct_projection=`Pi'
+    tempname phash
+    mata: st_numscalar("`phash'",hash1(st_matrix("e(wct_projection)"),.,1))
+    ereturn scalar wct_pi_checksum=`phash'
     ereturn scalar N_g=`panels'
     ereturn scalar wct_h=`h'
     ereturn scalar wct_N_level=`panels'*(`h'+1)
     ereturn scalar wct_d=`info'[1,4]
+    ereturn scalar wct_rank=`info'[1,4]
+    ereturn scalar wct_k_condition=`kcondition'
     ereturn scalar wct_m=`m'
+    ereturn scalar wct_m_ab=`m'
+    ereturn scalar wct_m_level=0
+    ereturn scalar wct_m_ct=0
+    ereturn scalar wct_m_nl=0
+    ereturn scalar wct_as_collapsed=0
     ereturn scalar wct_steps=`steps'
     ereturn scalar wct_firstlevel=`firstdate'+`levelstart'-1
     ereturn scalar wct_support_firstdate=`firstdate'
@@ -798,6 +987,9 @@ program define _xtwct_run, eclass
     ereturn scalar f=`info'[1,5]
     ereturn scalar wct_native_f=`nativeobjective'
     ereturn scalar wct_projection_seconds=`projectionseconds'
+    ereturn local wct_projection_backend "`projectionbackend'"
+    ereturn local wct_absorbed_groups "`fegroups'"
+    ereturn local wct_absorbed_factorial "`fefactorial'"
     ereturn scalar wct_estimation_seconds=`estseconds'
     ereturn scalar wct_inference_seconds=`inferseconds'
     ereturn scalar wct_total_seconds=(clock("`c(current_date)' `c(current_time)'","DMYhms")-`started')/1000
@@ -815,7 +1007,29 @@ program define _xtwct_run, eclass
     ereturn local ivar "`id'"
     ereturn local tvar "`time'"
     ereturn local wct_ct_spec "`ctspec'"
-    ereturn local wct_version "0.5.1"
+    ereturn local wct_version "0.6.1"
+    if "`explicit'"=="" & `linearig' & !`haslevel' & "`update'"=="matched" {
+        tempname recovered matched
+        mata: st_matrix("`recovered'",xtwli_gamma(xtwct_last,xtwli_last))
+        mata: st_matrix("`matched'",xtwli_last.state)
+        ereturn matrix wct_gamma_recovered=`recovered'
+        ereturn matrix wct_matched_state=`matched'
+    }
+    * Preserve structural contributions for postestimation and .ster replay.
+    if `panels'<=c(max_matdim) {
+        tempname structuralif
+        if `asmode' | `haslevel' | `levelct' {
+            local score "xtwas_last.phi"
+            if "`correction'"=="w" local score "xtwas_last.phi_w_generated"
+            if "`correction'"=="robust" local score "xtwas_last.phi_robust"
+            if "`correction'"=="uncorrected" local score "xtwas_last.phi_conventional"
+        }
+        else if `linearig' local score "xtwli_last.phi"
+        else local score "xtwct_last.phi"
+        mata: st_matrix("`structuralif'",`score'[,1..`p'])
+        matrix colnames `structuralif'=`rhs'
+        ereturn matrix wct_structural_if=`structuralif'
+    }
     if "`explicit'"!="" & (`levelct' | `asmode' | `linearig') {
         local momentnames "`znames'"
         foreach nv of local nuisancenames {
@@ -829,6 +1043,8 @@ program define _xtwct_run, eclass
         ereturn scalar wct_m=`m'+`nct'
     }
     if "`explicit'"!="" {
+        local nct : word count `nuisancenames'
+        ereturn scalar wct_m_ct=`nct'
         ereturn local wct_ct_instrument_equation "`cteq'"
         ereturn local wct_ct_moments "`ctivnames'"
         ereturn local wct_ct_coefficients "`nuisancenames'"
